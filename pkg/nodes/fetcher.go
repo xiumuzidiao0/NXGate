@@ -195,68 +195,29 @@ func (f *Fetcher) FetchNodes(ctx context.Context) (*FetchResult, error) {
 	}
 
 	if len(familySuccess) > 0 {
-		var combined bytes.Buffer
-		combined.WriteString("*vpn_servers\n#HostName,IP,Score,Ping,Speed,CountryLong,CountryShort,NumVpnSessions,Uptime,TotalUsers,TotalTraffic,LogType,Operator,Message,OpenVPN_ConfigData_Base64\n")
-
 		sourceNames := make([]string, 0, len(familySuccess))
-		seenIPs := make(map[string]bool)
-
-		appendCSVLines := func(data []byte) {
-			for len(data) > 0 {
-				var line []byte
-				if idx := bytes.IndexByte(data, '\n'); idx >= 0 {
-					line = data[:idx]
-					data = data[idx+1:]
-				} else {
-					line = data
-					data = nil
-				}
-				trimmed := bytes.TrimSpace(line)
-				if len(trimmed) == 0 || trimmed[0] == '*' || trimmed[0] == '#' {
-					continue
-				}
-				c1 := bytes.IndexByte(trimmed, ',')
-				if c1 < 0 {
-					continue
-				}
-				rest := trimmed[c1+1:]
-				var ipRaw []byte
-				if c2 := bytes.IndexByte(rest, ','); c2 >= 0 {
-					ipRaw = rest[:c2]
-				} else {
-					ipRaw = rest
-				}
-				ipBytes := bytes.TrimSpace(ipRaw)
-				if len(ipBytes) == 0 {
-					continue
-				}
-				ip := string(ipBytes)
-				if !seenIPs[ip] {
-					seenIPs[ip] = true
-					combined.Write(trimmed)
-					combined.WriteByte('\n')
-				}
-			}
-		}
-
-		for _, fam := range []string{"mirror", "official"} {
+		feeds := make([][]byte, 0, len(familySuccess))
+		// Prefer official API rows over mirror rows when the same IP appears in both.
+		for _, fam := range []string{"official", "mirror"} {
 			sd := familySuccess[fam]
 			if sd == nil {
 				continue
 			}
 			sourceNames = append(sourceNames, sd.name)
-			appendCSVLines(sd.data)
+			feeds = append(feeds, sd.data)
 			sd.data = nil
 		}
+
+		combined := mergeCSVFeeds(feeds, MaxSnapshotBytes)
 
 		summarySource := strings.Join(sourceNames, " + ")
 		if len(sourceNames) > 2 {
 			summarySource = fmt.Sprintf("多源聚合 (%s 等 %d 个在线数据源)", sourceNames[0], len(sourceNames))
 		}
 
-		stats.LogInfo("Nodes", "多源聚合拉取完成，合并来自 %d 个数据源，总数据包: %d 字节", len(sourceNames), combined.Len())
+		stats.LogInfo("Nodes", "多源聚合拉取完成，合并来自 %d 个数据源，总数据包: %d 字节", len(sourceNames), len(combined))
 		return &FetchResult{
-			Data:   combined.Bytes(),
+			Data:   combined,
 			Source: summarySource,
 		}, nil
 	}
@@ -277,4 +238,140 @@ func (f *Fetcher) FetchNodes(ctx context.Context) (*FetchResult, error) {
 	}
 
 	return nil, fmt.Errorf("所有在线镜像源及本地快照均不可用")
+}
+
+// FetchOfficialNodes fetches fresh node data strictly from official VPNGate upstream APIs,
+// never querying downstream mirror branches or falling back to local snapshots.
+// This prevents mirror generators from feeding historical mirror snapshots back into themselves.
+func (f *Fetcher) FetchOfficialNodes(ctx context.Context) (*FetchResult, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	type officialSource struct {
+		name string
+		url  string
+	}
+
+	primaryURL := strings.TrimSpace(f.apiURL)
+	if primaryURL == "" {
+		primaryURL = "https://www.vpngate.net/api/iphone/"
+	}
+	rawSources := []officialSource{
+		{name: "VPNGate 官方 HTTPS API", url: primaryURL},
+		{name: "VPNGate 官方 HTTP API", url: "http://www.vpngate.net/api/iphone/"},
+	}
+
+	seen := make(map[string]bool, len(rawSources))
+	sources := make([]officialSource, 0, len(rawSources))
+	for _, s := range rawSources {
+		if s.url == "" || seen[s.url] {
+			continue
+		}
+		seen[s.url] = true
+		sources = append(sources, s)
+	}
+
+	fetchCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	var (
+		mu      sync.Mutex
+		winner  *FetchResult
+		lastErr error
+		wg      sync.WaitGroup
+	)
+
+	for _, src := range sources {
+		wg.Add(1)
+		go func(s officialSource) {
+			defer wg.Done()
+			reqCtx, reqCancel := context.WithTimeout(fetchCtx, 20*time.Second)
+			defer reqCancel()
+
+			data, err := f.fetchURL(reqCtx, s.url)
+			if err != nil || len(data) == 0 {
+				mu.Lock()
+				if err != nil && lastErr == nil {
+					lastErr = err
+				}
+				mu.Unlock()
+				return
+			}
+
+			mu.Lock()
+			if winner == nil {
+				winner = &FetchResult{
+					Data:   data,
+					Source: s.name,
+				}
+				cancel()
+			}
+			mu.Unlock()
+		}(src)
+	}
+
+	wg.Wait()
+
+	if winner != nil {
+		stats.LogInfo("Nodes", "成功从官方上游 [%s] 拉取节点数据 (%d 字节)", winner.Source, len(winner.Data))
+		return winner, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if lastErr != nil {
+		return nil, fmt.Errorf("所有 VPNGate 官方上游均不可用: %w", lastErr)
+	}
+	return nil, fmt.Errorf("所有 VPNGate 官方上游均不可用")
+}
+
+func mergeCSVFeeds(feeds [][]byte, maxBytes int) []byte {
+	const header = "*vpn_servers\n#HostName,IP,Score,Ping,Speed,CountryLong,CountryShort,NumVpnSessions,Uptime,TotalUsers,TotalTraffic,LogType,Operator,Message,OpenVPN_ConfigData_Base64\n"
+	var combined bytes.Buffer
+	combined.WriteString(header)
+
+	seenIPs := make(map[string]bool)
+	for _, data := range feeds {
+		for len(data) > 0 {
+			var line []byte
+			if idx := bytes.IndexByte(data, '\n'); idx >= 0 {
+				line = data[:idx]
+				data = data[idx+1:]
+			} else {
+				line = data
+				data = nil
+			}
+			trimmed := bytes.TrimSpace(line)
+			if len(trimmed) == 0 || trimmed[0] == '*' || trimmed[0] == '#' {
+				continue
+			}
+			c1 := bytes.IndexByte(trimmed, ',')
+			if c1 < 0 {
+				continue
+			}
+			rest := trimmed[c1+1:]
+			var ipRaw []byte
+			if c2 := bytes.IndexByte(rest, ','); c2 >= 0 {
+				ipRaw = rest[:c2]
+			} else {
+				ipRaw = rest
+			}
+			ipBytes := bytes.TrimSpace(ipRaw)
+			if len(ipBytes) == 0 {
+				continue
+			}
+			ip := string(ipBytes)
+			if seenIPs[ip] {
+				continue
+			}
+			if maxBytes > 0 && combined.Len()+len(trimmed)+1 > maxBytes {
+				return combined.Bytes()
+			}
+			seenIPs[ip] = true
+			combined.Write(trimmed)
+			combined.WriteByte('\n')
+		}
+	}
+	return combined.Bytes()
 }

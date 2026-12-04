@@ -27,14 +27,13 @@ type MirrorMeta struct {
 
 func main() {
 	cfg := config.LoadConfig()
-	sm := nodes.NewSnapshotManager("data")
-	fetcher := nodes.NewFetcher(cfg.ApiURL, cfg.MirrorURL, sm)
+	fetcher := nodes.NewFetcher(cfg.ApiURL, "", nil)
 
-	fmt.Println("[Mirror] 正在抓取最新 VPNGate 节点数据...")
+	fmt.Println("[Mirror] 正在从 VPNGate 官方上游抓取最新节点数据...")
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	result, err := fetcher.FetchNodes(ctx)
+	result, err := fetcher.FetchOfficialNodes(ctx)
 	if err != nil {
 		fmt.Printf("[Mirror] 抓取失败: %v\n", err)
 		os.Exit(1)
