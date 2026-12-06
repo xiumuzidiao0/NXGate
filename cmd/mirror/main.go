@@ -35,10 +35,24 @@ func main() {
 	fetcher := nodes.NewFetcher(cfg.ApiURL, "", nil)
 
 	fmt.Println("[Mirror] 正在从 VPNGate 官方上游抓取最新节点数据...")
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-
-	result, err := fetcher.FetchOfficialNodes(ctx)
+	const maxAttempts = 3
+	var (
+		result *nodes.FetchResult
+		err    error
+	)
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
+		result, err = fetcher.FetchOfficialNodes(ctx)
+		cancel()
+		if err == nil {
+			break
+		}
+		if attempt < maxAttempts {
+			backoff := time.Duration(attempt*3) * time.Second
+			fmt.Printf("[Mirror] 第 %d/%d 次抓取失败: %v，%s 后重试...\n", attempt, maxAttempts, err, backoff)
+			time.Sleep(backoff)
+		}
+	}
 	if err != nil {
 		fmt.Printf("[Mirror] 抓取失败: %v\n", err)
 		os.Exit(1)

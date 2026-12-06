@@ -489,7 +489,6 @@ func TestPrimaryTunnelLookupAndHealthBatchVerdict(t *testing.T) {
 	// Register unified primary userland tunnel at DevIndex 0.
 	hc := &mockHealthCloser{healthy: true}
 	doneCh := make(chan struct{})
-	defer close(doneCh)
 	node := &nodes.Node{ID: "node-p0", IP: "198.51.100.88", CountryShort: "JP", LatencyMs: 28}
 	dummyDialer := func(context.Context, string, string) (net.Conn, error) {
 		return nil, fmt.Errorf("unused")
@@ -498,6 +497,11 @@ func TestPrimaryTunnelLookupAndHealthBatchVerdict(t *testing.T) {
 	if err != nil {
 		t.Fatalf("registerPrimaryUserlandEntry: %v", err)
 	}
+	defer func() {
+		_ = pool.StopTunnel(PrimaryUserlandTunnelID)
+		close(doneCh)
+		<-tun.done
+	}()
 	if pt := pool.PrimaryTunnel(); pt == nil || pt.ID != PrimaryUserlandTunnelID {
 		t.Fatalf("expected PrimaryTunnel to return %s, got %+v", PrimaryUserlandTunnelID, pt)
 	}

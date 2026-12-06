@@ -853,12 +853,16 @@ func (np *NodePool) PreWarmSSTPPorts(ctx context.Context, nodes []*Node) {
 
 	sem := make(chan struct{}, 6)
 	var wg sync.WaitGroup
+	var updated atomic.Bool
 
 	for _, n := range toCheck {
 		select {
 		case <-ctx.Done():
-			return
+			break
 		default:
+		}
+		if ctx.Err() != nil {
+			break
 		}
 
 		wg.Add(1)
@@ -877,10 +881,15 @@ func (np *NodePool) PreWarmSSTPPorts(ctx context.Context, nodes []*Node) {
 				np.mu.Lock()
 				target.SSTPPort = foundPort
 				np.mu.Unlock()
+				updated.Store(true)
 			}
 		}(n)
 	}
 	wg.Wait()
+
+	if ctx.Err() != nil || !updated.Load() {
+		return
+	}
 
 	np.mu.Lock()
 	np.saveStoreLocked()

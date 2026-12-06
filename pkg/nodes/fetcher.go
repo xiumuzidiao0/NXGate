@@ -26,7 +26,7 @@ func NewFetcher(apiURL, mirrorURL string, snapshot *SnapshotManager) *Fetcher {
 		mirrorURL: mirrorURL,
 		snapshot:  snapshot,
 		client: &http.Client{
-			Timeout: 25 * time.Second,
+			Timeout: 45 * time.Second,
 		},
 	}
 }
@@ -286,7 +286,7 @@ func (f *Fetcher) FetchOfficialNodes(ctx context.Context) (*FetchResult, error) 
 		wg.Add(1)
 		go func(s officialSource) {
 			defer wg.Done()
-			reqCtx, reqCancel := context.WithTimeout(fetchCtx, 20*time.Second)
+			reqCtx, reqCancel := context.WithTimeout(fetchCtx, 30*time.Second)
 			defer reqCancel()
 
 			data, err := f.fetchURL(reqCtx, s.url)

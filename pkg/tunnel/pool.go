@@ -190,7 +190,11 @@ func (p *Pool) registerPrimaryUserlandEntry(
 
 	if sessionDone != nil {
 		go func() {
-			<-sessionDone
+			select {
+			case <-sessionDone:
+			case <-tun.done:
+				return
+			}
 
 			tun.mu.Lock()
 			wasStopped := tun.Status == StatusStopped
@@ -339,6 +343,7 @@ func (p *Pool) StartUserlandTunnel(node *nodes.Node) (*Tunnel, error) {
 		}
 	}
 
+	dialCtx, dialCancel := context.WithTimeout(context.Background(), 25*time.Second)
 	tun := &Tunnel{
 		ID:         tunnelID,
 		DevName:    devName,
@@ -348,16 +353,16 @@ func (p *Pool) StartUserlandTunnel(node *nodes.Node) (*Tunnel, error) {
 		Message:    "正在通过用户态免 TUN (SSTP 443) 建立直连...",
 		LatencyMs:  initialLatency,
 		IsUserland: true,
+		cancelFunc: dialCancel,
 		done:       make(chan struct{}),
 	}
 	p.tunnels[tunnelID] = tun
 	p.mu.Unlock()
 
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
-		defer cancel()
+		defer dialCancel()
 
-		st, err := sstp.ConnectNodeWithPreferred(ctx, node.IP, node.SSTPPort, node.Port, node.Proto, "vpn", "vpn")
+		st, err := sstp.ConnectNodeWithPreferred(dialCtx, node.IP, node.SSTPPort, node.Port, node.Proto, "vpn", "vpn")
 		if err != nil {
 			tun.mu.Lock()
 			tun.Status = StatusFailed
