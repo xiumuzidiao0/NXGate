@@ -17,6 +17,7 @@ const defaultStatusCacheTTL = 5 * time.Second
 
 type Client struct {
 	binaryPath     string
+	native         *NativeManager
 	statusMu       sync.Mutex
 	cachedStatus   *StatusResponse
 	cachedAt       time.Time
@@ -128,11 +129,24 @@ type StatusResponse struct {
 	Error               string `json:"error,omitempty"`
 }
 
+// NewNativeClient creates a Client backed directly by a Go NativeManager with no Bash CLI dependency.
+func NewNativeClient(nm *NativeManager) *Client {
+	bin := ""
+	if nm != nil {
+		bin = nm.CoreBin
+	}
+	return &Client{
+		binaryPath: bin,
+		native:     nm,
+	}
+}
+
 func NewClient() *Client {
 	var candidates []string
 
-	if custom := os.Getenv("SINGBOX_CLI"); custom != "" {
-		candidates = append(candidates, custom)
+	customCLI := strings.TrimSpace(os.Getenv("SINGBOX_CLI"))
+	if customCLI != "" {
+		candidates = append(candidates, customCLI)
 	}
 
 	// 1. System installed binaries / wrappers
@@ -163,16 +177,41 @@ func NewClient() *Client {
 		candidates = append(candidates, filepath.Join(home, "sing-box/sing-box.sh"))
 	}
 
+	resolvedCLI := "/usr/local/bin/sing-box"
 	for _, p := range candidates {
 		if fi, err := os.Stat(p); err == nil && !fi.IsDir() {
-			return &Client{binaryPath: p}
+			resolvedCLI = p
+			break
 		}
 	}
 
-	return &Client{binaryPath: "/usr/local/bin/sing-box"}
+	var nm *NativeManager
+	// Respect explicit SINGBOX_CLI override (custom wrapper / test fixture) and SINGBOX_USE_LEGACY_CLI=1.
+	if customCLI == "" && os.Getenv("SINGBOX_USE_LEGACY_CLI") != "1" {
+		cand := NewNativeManager("", "")
+		if cand.IsInstalled() {
+			nm = cand
+		}
+	}
+
+	return &Client{
+		binaryPath: resolvedCLI,
+		native:     nm,
+	}
+}
+
+func (c *Client) hasLegacyCLI() bool {
+	if c.binaryPath == "" {
+		return false
+	}
+	fi, err := os.Stat(c.binaryPath)
+	return err == nil && !fi.IsDir() && isShellScriptFile(c.binaryPath)
 }
 
 func (c *Client) IsInstalled() bool {
+	if c.native != nil && c.native.IsInstalled() {
+		return true
+	}
 	if _, err := os.Stat(c.binaryPath); err == nil {
 		return true
 	}
@@ -242,17 +281,23 @@ func (c *Client) GetStatus(ctx context.Context) (*StatusResponse, error) {
 	ctxTimeout, cancel := context.WithTimeout(ctx, 6*time.Second)
 	defer cancel()
 
-	data, err := c.execAPI(ctxTimeout, "status")
-	if err != nil {
-		return nil, err
+	if c.native != nil {
+		nativeResp, err := c.native.GetStatus(ctxTimeout)
+		if err != nil {
+			return nil, err
+		}
+		resp = *nativeResp
+	} else {
+		data, err := c.execAPI(ctxTimeout, "status")
+		if err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal(data, &resp); err != nil {
+			return nil, fmt.Errorf("failed to parse status json: %w", err)
+		}
+		resp.Installed = true
+		resp.BinaryPath = c.binaryPath
 	}
-
-	if err := json.Unmarshal(data, &resp); err != nil {
-		return nil, fmt.Errorf("failed to parse status json: %w", err)
-	}
-
-	resp.Installed = true
-	resp.BinaryPath = c.binaryPath
 
 	cp := resp
 	c.statusMu.Lock()
@@ -264,7 +309,7 @@ func (c *Client) GetStatus(ctx context.Context) (*StatusResponse, error) {
 }
 
 func (c *Client) GetProtocols(ctx context.Context) ([]ProtocolInfo, error) {
-	if !c.IsInstalled() {
+	if c.native != nil || !c.IsInstalled() {
 		return DefaultProtocols(), nil
 	}
 
@@ -291,6 +336,9 @@ func (c *Client) GetProtocols(ctx context.Context) ([]ProtocolInfo, error) {
 func (c *Client) ListNodes(ctx context.Context) ([]Node, error) {
 	if !c.IsInstalled() {
 		return []Node{}, nil
+	}
+	if c.native != nil {
+		return c.native.ListNodes(ctx)
 	}
 
 	ctxTimeout, cancel := context.WithTimeout(ctx, 8*time.Second)
@@ -319,6 +367,20 @@ func (c *Client) AddNode(ctx context.Context, protocol, port, uuidOrPass, sniOrH
 	}
 	if sniOrHost == "" {
 		sniOrHost = "auto"
+	}
+
+	if c.native != nil {
+		protoID := normalizeProtocolID(protocol)
+		// Preserve legacy Caddy auto-TLS provisioning for CDN domain protocols when Caddy is present.
+		useLegacyCaddy := isCaddyCDNProtocol(protoID) && c.hasLegacyCLI()
+		if useLegacyCaddy {
+			if _, err := os.Stat("/etc/caddy"); err != nil {
+				useLegacyCaddy = false
+			}
+		}
+		if !useLegacyCaddy {
+			return c.native.AddNode(ctx, protocol, port, uuidOrPass, sniOrHost, outbound)
+		}
 	}
 
 	ctxTimeout, cancel := context.WithTimeout(ctx, 25*time.Second)
@@ -364,6 +426,9 @@ func (c *Client) SetOutbound(ctx context.Context, nameOrAll, outbound string) (*
 	if outbound == "" {
 		outbound = "direct"
 	}
+	if c.native != nil {
+		return c.native.SetOutbound(ctx, nameOrAll, outbound)
+	}
 
 	ctxTimeout, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
@@ -387,6 +452,9 @@ func (c *Client) SetOutbound(ctx context.Context, nameOrAll, outbound string) (*
 
 func (c *Client) DeleteNode(ctx context.Context, nameOrAll string) error {
 	defer c.InvalidateStatusCache()
+	if c.native != nil {
+		return c.native.DeleteNode(ctx, nameOrAll)
+	}
 	ctxTimeout, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 
@@ -412,6 +480,9 @@ func (c *Client) DeleteNode(ctx context.Context, nameOrAll string) error {
 
 func (c *Client) RestartService(ctx context.Context) error {
 	defer c.InvalidateStatusCache()
+	if c.native != nil {
+		return c.native.RestartService(ctx)
+	}
 	ctxTimeout, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 
