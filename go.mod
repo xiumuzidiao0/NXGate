@@ -3,7 +3,7 @@ module aimili-vpngate-go
 go 1.26.11
 
 require (
-	filippo.io/age v1.3.2
+	filippo.io/age v1.4.0
 	gvisor.dev/gvisor v0.0.0-20250503011706-39ed1f5ac29c
 )
 
