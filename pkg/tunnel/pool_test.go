@@ -459,3 +459,60 @@ func TestRegisterPrimaryUserlandEntryLifecycleAndReap(t *testing.T) {
 		t.Fatal("expected primary userland tunnel to be removed after StopTunnel")
 	}
 }
+
+func TestPrimaryTunnelLookupAndHealthBatchVerdict(t *testing.T) {
+	cfg := &config.Config{DataDir: t.TempDir()}
+	np := nodes.NewNodePool(cfg)
+	pool := NewPool(cfg, np)
+	mgr := NewDynamicGroupManager(cfg, pool, np)
+
+	// Secondary and probe tunnels must not be returned by PrimaryTunnel().
+	pool.mu.Lock()
+	pool.tunnels["sec-1"] = &Tunnel{
+		ID:       "sec-1",
+		DevName:  "tun1",
+		DevIndex: 1,
+		Status:   StatusConnected,
+	}
+	pool.tunnels["probe-0"] = &Tunnel{
+		ID:       "probe-0",
+		DevName:  "tun9",
+		DevIndex: 0,
+		Status:   StatusConnected,
+		IsProbe:  true,
+	}
+	pool.mu.Unlock()
+	if pt := pool.PrimaryTunnel(); pt != nil {
+		t.Fatalf("expected nil PrimaryTunnel when only secondary/probe tunnels exist, got %+v", pt)
+	}
+
+	// Register unified primary userland tunnel at DevIndex 0.
+	hc := &mockHealthCloser{healthy: true}
+	doneCh := make(chan struct{})
+	defer close(doneCh)
+	node := &nodes.Node{ID: "node-p0", IP: "198.51.100.88", CountryShort: "JP", LatencyMs: 28}
+	dummyDialer := func(context.Context, string, string) (net.Conn, error) {
+		return nil, fmt.Errorf("unused")
+	}
+	tun, err := pool.registerPrimaryUserlandEntry(node, "sstp-443", "ready", dummyDialer, nil, hc, doneCh)
+	if err != nil {
+		t.Fatalf("registerPrimaryUserlandEntry: %v", err)
+	}
+	if pt := pool.PrimaryTunnel(); pt == nil || pt.ID != PrimaryUserlandTunnelID {
+		t.Fatalf("expected PrimaryTunnel to return %s, got %+v", PrimaryUserlandTunnelID, pt)
+	}
+
+	sysGroup := mgr.GetGroup(SystemPrimaryGroupID)
+	if !mgr.isPrimaryGroupHealthy(sysGroup, map[*Tunnel]bool{tun: true}) {
+		t.Fatal("expected primary group healthy when primary tunnel is healthy and healthBatch allows it")
+	}
+	// If healthBatch detected an egress blackhole on the primary tunnel, primary group must be marked unhealthy.
+	if mgr.isPrimaryGroupHealthy(sysGroup, map[*Tunnel]bool{tun: false}) {
+		t.Fatal("expected primary group unhealthy when healthBatch rejects primary tunnel")
+	}
+	// If the underlying userland session turns unhealthy, primary group must also report unhealthy.
+	hc.healthy = false
+	if mgr.isPrimaryGroupHealthy(sysGroup, nil) {
+		t.Fatal("expected primary group unhealthy when underlying userland closer reports unhealthy")
+	}
+}

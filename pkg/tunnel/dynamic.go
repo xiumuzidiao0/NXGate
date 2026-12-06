@@ -158,18 +158,16 @@ func (m *DynamicGroupManager) populateSystemPrimaryView(cp *DynamicGroup) {
 		return
 	}
 	if m.pool != nil {
-		for _, t := range m.pool.ListTunnels() {
-			if t.DevIndex == 0 && t.IsHealthy() {
-				cp.ActiveTunnelIDs = []string{t.ID}
-				if t.Node != nil {
-					modeTag := t.DevName
-					if t.IsUserland {
-						modeTag = "免TUN"
-					}
-					cp.StatusText = fmt.Sprintf("主网关正常运行: %s (%s, %s)", t.Node.IP, t.Node.CountryShort, modeTag)
+		if t := m.pool.PrimaryTunnel(); t != nil && t.IsHealthy() {
+			cp.ActiveTunnelIDs = []string{t.ID}
+			if t.Node != nil {
+				modeTag := t.DevName
+				if t.IsUserland {
+					modeTag = "免TUN"
 				}
-				return
+				cp.StatusText = fmt.Sprintf("主网关正常运行: %s (%s, %s)", t.Node.IP, t.Node.CountryShort, modeTag)
 			}
+			return
 		}
 	}
 	if m.isPrimaryUserlandMode(cp) && m.primaryConnector != nil && m.primaryConnector.GetStatus() == "connected" {
@@ -418,13 +416,10 @@ func (m *DynamicGroupManager) GetTunnelsForGroups(groupIDs []string) []*Tunnel {
 	tunIDMap := make(map[string]bool)
 	for _, gid := range groupIDs {
 		if g, ok := m.groups[gid]; ok && g.Enabled {
-			if g.IsSystem || gid == SystemPrimaryGroupID {
-				// System primary group always reliably maps to the active primary tun0 tunnel
-				for _, t := range m.pool.ListTunnels() {
-					if t.DevIndex == 0 {
-						tunIDMap[t.ID] = true
-						break
-					}
+			if (g.IsSystem || gid == SystemPrimaryGroupID) && m.pool != nil {
+				// System primary group always reliably maps to the active DevIndex 0 tunnel (kernel or userland).
+				if pt := m.pool.PrimaryTunnel(); pt != nil {
+					tunIDMap[pt.ID] = true
 				}
 			}
 			for _, tid := range g.ActiveTunnelIDs {

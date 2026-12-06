@@ -278,6 +278,12 @@ func (m *DynamicGroupManager) EvaluateGroup(ctx context.Context, g *DynamicGroup
 			usedNodeIDs[primaryNode.IP] = true
 		}
 	}
+	if m.pool != nil {
+		if pt := m.pool.PrimaryTunnel(); pt != nil && pt.Node != nil {
+			usedNodeIDs[pt.Node.ID] = true
+			usedNodeIDs[pt.Node.IP] = true
+		}
+	}
 	for _, t := range m.pool.ListTunnels() {
 		if t.Node != nil {
 			if _, isOwn := activeTunnels[t.ID]; !isOwn {
@@ -637,47 +643,9 @@ func (m *DynamicGroupManager) evaluateAll(ctx context.Context) {
 		if g.IntervalMinutes <= 0 {
 			needsEval := false
 			if g.IsSystem || gid == SystemPrimaryGroupID {
-				hasPrimary := false
-				if m.primaryConnector != nil {
-					hasPrimary = m.primaryConnector.GetStatus() == "connected"
-					if hasPrimary && m.nodePool != nil {
-						if active := m.primaryConnector.GetActiveNode(); active != nil && m.nodePool.Blacklist().IsNodeBlocked(active.ID, active.IP) {
-							hasPrimary = false
-						}
-					}
-					if hasPrimary && len(g.ActiveTunnelIDs) == 0 {
-						m.syncPrimaryActiveTunnelID(g.ID)
-					}
-				} else {
-					for _, t := range m.pool.ListTunnels() {
-						if t.DevIndex == 0 && t.IsHealthy() && t.IsAvailable() {
-							if t.Node != nil && m.nodePool != nil && m.nodePool.Blacklist().IsNodeBlocked(t.Node.ID, t.Node.IP) {
-								continue
-							}
-							hasPrimary = true
-							break
-						}
-					}
-				}
-				if !hasPrimary {
-					needsEval = true
-				}
+				needsEval = !m.isPrimaryGroupHealthy(g, health)
 			} else {
-				valid := 0
-				for _, id := range g.ActiveTunnelIDs {
-					t := m.pool.GetTunnel(id)
-					if t != nil && t.IsHealthy() && t.IsAvailable() {
-						if t.Node != nil && m.nodePool != nil && m.nodePool.Blacklist().IsNodeBlocked(t.Node.ID, t.Node.IP) {
-							continue
-						}
-						if allowed, known := health[t]; !known || allowed {
-							valid++
-						}
-					}
-				}
-				if valid < g.TargetCount {
-					needsEval = true
-				}
+				needsEval = m.countHealthySecondaryTunnels(g, health) < g.TargetCount
 			}
 			if needsEval {
 				m.enqueueEvaluation(g.ID)
@@ -694,42 +662,11 @@ func (m *DynamicGroupManager) evaluateAll(ctx context.Context) {
 		} else {
 			validCount := 0
 			if g.IsSystem || gid == SystemPrimaryGroupID {
-				if m.primaryConnector != nil {
-					if m.primaryConnector.GetStatus() == "connected" {
-						active := m.primaryConnector.GetActiveNode()
-						if active == nil || m.nodePool == nil || !m.nodePool.Blacklist().IsNodeBlocked(active.ID, active.IP) {
-							validCount = 1
-							if len(g.ActiveTunnelIDs) == 0 {
-								m.syncPrimaryActiveTunnelID(g.ID)
-							}
-						}
-					}
-				} else {
-					for _, t := range m.pool.ListTunnels() {
-						if t.DevIndex == 0 && t.IsHealthy() && t.IsAvailable() {
-							if t.Node != nil && m.nodePool != nil && m.nodePool.Blacklist().IsNodeBlocked(t.Node.ID, t.Node.IP) {
-								continue
-							}
-							validCount = 1
-							break
-						}
-					}
+				if m.isPrimaryGroupHealthy(g, health) {
+					validCount = 1
 				}
 			} else {
-				for _, tid := range g.ActiveTunnelIDs {
-					t := m.pool.GetTunnel(tid)
-					if t == nil || !t.IsHealthy() || !t.IsAvailable() {
-						continue
-					}
-					if t.Node != nil && m.nodePool != nil && m.nodePool.Blacklist().IsNodeBlocked(t.Node.ID, t.Node.IP) {
-						continue
-					}
-					if allowed, known := health[t]; known && !allowed {
-						continue
-					}
-
-					validCount++
-				}
+				validCount = m.countHealthySecondaryTunnels(g, health)
 			}
 			if validCount < g.TargetCount {
 				needsEval = true
@@ -767,6 +704,67 @@ func (m *DynamicGroupManager) evaluateAll(ctx context.Context) {
 	}
 }
 
+func (m *DynamicGroupManager) isPrimaryGroupHealthy(g *DynamicGroup, health map[*Tunnel]bool) bool {
+	var primaryTun *Tunnel
+	if m.pool != nil {
+		primaryTun = m.pool.PrimaryTunnel()
+	}
+	if primaryTun != nil {
+		if !primaryTun.IsHealthy() || !primaryTun.IsAvailable() {
+			return false
+		}
+		if primaryTun.Node != nil && m.nodePool != nil && m.nodePool.Blacklist().IsNodeBlocked(primaryTun.Node.ID, primaryTun.Node.IP) {
+			return false
+		}
+		if allowed, known := health[primaryTun]; known && !allowed {
+			return false
+		}
+		if m.primaryConnector != nil {
+			if m.primaryConnector.GetStatus() != "connected" {
+				return false
+			}
+			if active := m.primaryConnector.GetActiveNode(); active != nil && m.nodePool != nil && m.nodePool.Blacklist().IsNodeBlocked(active.ID, active.IP) {
+				return false
+			}
+			if len(g.ActiveTunnelIDs) == 0 {
+				m.syncPrimaryActiveTunnelID(g.ID)
+			}
+		}
+		return true
+	}
+	if m.primaryConnector != nil {
+		if m.primaryConnector.GetStatus() != "connected" {
+			return false
+		}
+		if active := m.primaryConnector.GetActiveNode(); active != nil && m.nodePool != nil && m.nodePool.Blacklist().IsNodeBlocked(active.ID, active.IP) {
+			return false
+		}
+		if len(g.ActiveTunnelIDs) == 0 {
+			m.syncPrimaryActiveTunnelID(g.ID)
+		}
+		return true
+	}
+	return false
+}
+
+func (m *DynamicGroupManager) countHealthySecondaryTunnels(g *DynamicGroup, health map[*Tunnel]bool) int {
+	valid := 0
+	for _, tid := range g.ActiveTunnelIDs {
+		t := m.pool.GetTunnel(tid)
+		if t == nil || !t.IsHealthy() || !t.IsAvailable() {
+			continue
+		}
+		if t.Node != nil && m.nodePool != nil && m.nodePool.Blacklist().IsNodeBlocked(t.Node.ID, t.Node.IP) {
+			continue
+		}
+		if allowed, known := health[t]; known && !allowed {
+			continue
+		}
+		valid++
+	}
+	return valid
+}
+
 func (m *DynamicGroupManager) syncPrimaryActiveTunnelID(gid string) {
 	if m.primaryConnector == nil || m.primaryConnector.GetStatus() != "connected" {
 		return
@@ -774,11 +772,9 @@ func (m *DynamicGroupManager) syncPrimaryActiveTunnelID(gid string) {
 	var activeIDs []string
 	var isZeroTun bool
 	if m.pool != nil {
-		for _, t := range m.pool.ListTunnels() {
-			if t.DevIndex == 0 && t.IsHealthy() && t.IsAvailable() {
-				activeIDs = []string{t.ID}
-				break
-			}
+		if pt := m.pool.PrimaryTunnel(); pt != nil && pt.IsHealthy() && pt.IsAvailable() {
+			activeIDs = []string{pt.ID}
+			isZeroTun = pt.IsUserland
 		}
 	}
 	if len(activeIDs) == 0 {
@@ -826,24 +822,23 @@ func (m *DynamicGroupManager) evaluatePrimarySystemGroup(ctx context.Context, g 
 
 	best := matched[0]
 
-	// Find current primary tunnel (devIndex 0)
+	// Find current primary tunnel (devIndex 0) via unified Pool.PrimaryTunnel()
 	var primaryTun *Tunnel
-	for _, t := range m.pool.ListTunnels() {
-		if t.DevIndex == 0 {
-			primaryTun = t
-			break
-		}
+	if m.pool != nil {
+		primaryTun = m.pool.PrimaryTunnel()
 	}
 
-	primaryHealthy := primaryTun != nil && primaryTun.IsHealthy()
-	if m.primaryConnector != nil && m.primaryConnector.GetStatus() == "connected" {
+	primaryHealthy := false
+	if primaryTun != nil {
+		primaryHealthy = primaryTun.IsHealthy() && primaryTun.IsAvailable()
+	} else if m.primaryConnector != nil && m.primaryConnector.GetStatus() == "connected" {
 		primaryHealthy = true
 	}
 	var currentActiveNode *nodes.Node
-	if m.primaryConnector != nil {
-		currentActiveNode = m.primaryConnector.GetActiveNode()
-	} else if primaryTun != nil {
+	if primaryTun != nil && primaryTun.Node != nil {
 		currentActiveNode = primaryTun.Node
+	} else if m.primaryConnector != nil {
+		currentActiveNode = m.primaryConnector.GetActiveNode()
 	}
 
 	if currentActiveNode != nil && m.nodePool != nil && m.nodePool.Blacklist().IsNodeBlocked(currentActiveNode.ID, currentActiveNode.IP) {

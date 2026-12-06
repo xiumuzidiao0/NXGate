@@ -194,30 +194,62 @@ func (m *Manager) Snapshot() StateSnapshot {
 		driverMode = DriverKernel
 	}
 
+	var primaryTun *tunnel.Tunnel
+	if m.tunnelPool != nil {
+		if m.primaryID != "" {
+			primaryTun = m.tunnelPool.GetTunnel(m.primaryID)
+		}
+		if primaryTun == nil {
+			primaryTun = m.tunnelPool.PrimaryTunnel()
+		}
+	}
+
 	if driverMode == DriverUserland {
-		if status != StatusConnecting && m.sstpTunnel != nil && m.sstpTunnel.IsHealthy() {
+		userlandHealthy := false
+		if primaryTun != nil && primaryTun.IsUserland {
+			userlandHealthy = primaryTun.IsHealthy()
+			tSnap := primaryTun.Snapshot()
+			if tSnap.Node != nil {
+				activeNode = tSnap.Node
+			}
+			if !tSnap.ConnectedAt.IsZero() {
+				connectedAt = tSnap.ConnectedAt
+			}
+			if tSnap.Message != "" {
+				lastMsg = tSnap.Message
+			}
+		} else if m.sstpTunnel != nil {
+			userlandHealthy = m.sstpTunnel.IsHealthy()
+		}
+
+		if status != StatusConnecting && userlandHealthy {
 			status = StatusConnected
 		} else if status == StatusConnected {
 			// The userland session died (peer gone or silently black-holed). Never
 			// keep advertising a working exit while the proxy cannot forward.
 			status = StatusReconnecting
 		}
-	} else if m.primaryID != "" && m.tunnelPool != nil {
-		if t := m.tunnelPool.GetTunnel(m.primaryID); t != nil {
-			switch t.Status {
-			case tunnel.StatusConnected:
-				status = StatusConnected
-			case tunnel.StatusConnecting:
-				status = StatusConnecting
-			case tunnel.StatusFailed:
-				status = StatusFailed
-			}
-			activeNode = t.Node
-			connectedAt = t.ConnectedAt
-			if t.Message != "" {
-				lastMsg = t.Message
-			}
+	} else if primaryTun != nil {
+		tSnap := primaryTun.Snapshot()
+		switch tSnap.Status {
+		case tunnel.StatusConnected:
+			status = StatusConnected
+		case tunnel.StatusConnecting:
+			status = StatusConnecting
+		case tunnel.StatusFailed:
+			status = StatusFailed
 		}
+		if tSnap.Node != nil {
+			activeNode = tSnap.Node
+		}
+		if !tSnap.ConnectedAt.IsZero() {
+			connectedAt = tSnap.ConnectedAt
+		}
+		if tSnap.Message != "" {
+			lastMsg = tSnap.Message
+		}
+	} else if status == StatusConnected && m.primaryID != "" && m.tunnelPool != nil {
+		status = StatusReconnecting
 	}
 
 	var uptime int64
@@ -553,19 +585,27 @@ func (m *Manager) ConnectUserland(target *nodes.Node) error {
 func (m *Manager) Disconnect(reason string) {
 	m.mu.Lock()
 	m.cancelEpochLocked()
-	if m.sstpTunnel != nil {
-		_ = m.sstpTunnel.Close()
-		m.sstpTunnel = nil
-	}
-	if m.primaryID != "" && m.tunnelPool != nil {
-		_ = m.tunnelPool.StopTunnel(m.primaryID)
-		m.primaryID = ""
-	}
+	prevSSTPTunnel := m.sstpTunnel
+	prevPrimaryID := m.primaryID
+	tp := m.tunnelPool
+	m.sstpTunnel = nil
+	m.primaryID = ""
 	m.status = StatusDisconnected
 	m.activeNode = nil
 	m.isConnecting = false
 	m.lastMessage = fmt.Sprintf("已断开连接: %s", reason)
 	m.mu.Unlock()
+
+	if prevPrimaryID != "" && tp != nil {
+		_ = tp.StopTunnel(prevPrimaryID)
+	} else if tp != nil {
+		if pt := tp.PrimaryTunnel(); pt != nil {
+			_ = tp.StopTunnel(pt.ID)
+		}
+	}
+	if prevSSTPTunnel != nil {
+		_ = prevSSTPTunnel.Close()
+	}
 
 	stats.LogInfo("VPN", "VPN 已主动断开: %s", reason)
 }
@@ -660,6 +700,8 @@ func (m *Manager) StartHealthChecker(ctx context.Context) {
 				status := m.status
 				dMode := m.driverMode
 				sTun := m.sstpTunnel
+				pID := m.primaryID
+				tp := m.tunnelPool
 				m.mu.RUnlock()
 
 				if status != StatusConnected {
@@ -667,7 +709,14 @@ func (m *Manager) StartHealthChecker(ctx context.Context) {
 				}
 
 				if dMode == DriverUserland {
-					if sTun == nil || !sTun.IsHealthy() {
+					var poolPrimary *tunnel.Tunnel
+					if tp != nil && pID != "" {
+						poolPrimary = tp.GetTunnel(pID)
+					}
+					if sTun == nil || !sTun.IsHealthy() || (poolPrimary != nil && !poolPrimary.IsHealthy()) {
+						if tp != nil && pID != "" {
+							_ = tp.StopTunnel(pID)
+						}
 						stats.LogWarn("Health", "心跳检测未通过：用户态 SSTP 链路已中断，触发自动切换")
 						go m.TriggerAutoFailover()
 						continue
@@ -687,6 +736,9 @@ func (m *Manager) StartHealthChecker(ctx context.Context) {
 						m.mu.RLock()
 						failedNode := m.activeNode
 						m.mu.RUnlock()
+						if tp != nil && pID != "" {
+							_ = tp.StopTunnel(pID)
+						}
 						if failedNode != nil && m.pool != nil {
 							m.pool.Blacklist().MarkManual(failedNode.ID, failedNode.IP, failedNode.CountryShort,
 								"用户态隧道已无法转发 IP 报文", 5*time.Minute)
@@ -801,11 +853,17 @@ func (m *Manager) ConnectedAt() time.Time {
 func (m *Manager) GetUserlandDialer() func(ctx context.Context, network, addr string) (net.Conn, error) {
 	m.mu.RLock()
 	st := m.sstpTunnel
+	tp := m.tunnelPool
 	m.mu.RUnlock()
-	if st == nil {
-		return nil
+	if st != nil {
+		return st.Dial
 	}
-	return st.Dial
+	if tp != nil {
+		if pt := tp.PrimaryTunnel(); pt != nil && pt.IsUserland && pt.Dialer != nil {
+			return pt.Dialer
+		}
+	}
+	return nil
 }
 
 // nodeLabel renders a node for log output, tolerating a nil node.

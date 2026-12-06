@@ -18,6 +18,7 @@ import (
 	"aimili-vpngate-go/pkg/config"
 	"aimili-vpngate-go/pkg/sstp"
 	"aimili-vpngate-go/pkg/stats"
+	"aimili-vpngate-go/pkg/storage"
 )
 
 // ProbeStrategy defines timeout values for each probe attempt
@@ -55,9 +56,10 @@ type NodePool struct {
 	snapshot   *SnapshotManager
 	blacklist  *BlacklistManager
 	enricher   *IPEnricher
-	favorites  *FavoritesManager
-	reputation *ReputationManager
-	storePath  string
+	favorites   *FavoritesManager
+	reputation  *ReputationManager
+	storePath   string
+	storeWriter *storage.DebouncedWriter
 
 	isRefreshing atomic.Bool
 	mu           sync.RWMutex
@@ -78,6 +80,7 @@ func NewNodePool(cfg *config.Config) *NodePool {
 	favorites := NewFavoritesManager(cfg.DataDir)
 	reputation := NewReputationManager(cfg.DataDir)
 
+	storePath := filepath.Join(cfg.DataDir, "nodes_store.json")
 	np := &NodePool{
 		cfg:        cfg,
 		fetcher:    fetcher,
@@ -86,14 +89,91 @@ func NewNodePool(cfg *config.Config) *NodePool {
 		enricher:   enricher,
 		favorites:  favorites,
 		reputation: reputation,
-		storePath:  filepath.Join(cfg.DataDir, "nodes_store.json"),
+		storePath:  storePath,
 		nodeStore:  make(map[string]*Node),
 		activeIDs:  make(map[string]bool),
 		lastStatus: "初始化中",
 	}
+	np.storeWriter = storage.NewDebouncedWriter(storePath, 0600, 0, np.encodeStoreSnapshot)
 
 	np.loadStore()
 	return np
+}
+
+// SetPersistDebounce configures coalesced async writes across nodes_store.json,
+// node_reputation.json, and ip_cache.json to avoid write amplification during bursts.
+func (np *NodePool) SetPersistDebounce(delay time.Duration) {
+	if np == nil {
+		return
+	}
+	if np.storeWriter != nil {
+		np.storeWriter.SetDelay(delay)
+	}
+	if np.reputation != nil {
+		np.reputation.SetPersistDebounce(delay)
+	}
+	if np.enricher != nil {
+		np.enricher.SetPersistDebounce(delay)
+	}
+}
+
+// Flush synchronously writes any pending debounced JSON stores to disk.
+func (np *NodePool) Flush() error {
+	if np == nil {
+		return nil
+	}
+	var firstErr error
+	if np.storeWriter != nil {
+		if err := np.storeWriter.Flush(); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	if np.reputation != nil {
+		if err := np.reputation.Flush(); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	if np.enricher != nil {
+		if err := np.enricher.Flush(); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr
+}
+
+// Close flushes and stops all debounced store writers cleanly during shutdown.
+func (np *NodePool) Close() error {
+	if np == nil {
+		return nil
+	}
+	var firstErr error
+	if np.storeWriter != nil {
+		if err := np.storeWriter.Close(); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	if np.reputation != nil {
+		if err := np.reputation.Close(); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	if np.enricher != nil {
+		if err := np.enricher.Close(); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr
+}
+
+func (np *NodePool) encodeStoreSnapshot() ([]byte, error) {
+	np.mu.RLock()
+	list := make([]*Node, 0, len(np.nodeStore))
+	for _, n := range np.nodeStore {
+		cp := *n
+		list = append(list, &cp)
+	}
+	np.mu.RUnlock()
+	return json.Marshal(list)
 }
 
 func isMajorCountry(code string) bool {
@@ -229,7 +309,11 @@ func (np *NodePool) loadStore() {
 }
 
 func (np *NodePool) saveStoreLocked() {
-	var list []*Node
+	if np.storeWriter != nil && np.storeWriter.IsDebounced() {
+		np.storeWriter.MarkDirty()
+		return
+	}
+	list := make([]*Node, 0, len(np.nodeStore))
 	for _, n := range np.nodeStore {
 		list = append(list, n)
 	}
@@ -238,12 +322,11 @@ func (np *NodePool) saveStoreLocked() {
 	if err != nil {
 		return
 	}
-
-	tmp := np.storePath + ".tmp"
-	if err := os.WriteFile(tmp, data, 0600); err == nil {
-		_ = os.Chmod(tmp, 0600)
-		_ = os.Rename(tmp, np.storePath)
+	if np.storeWriter != nil {
+		_ = np.storeWriter.WriteDirect(data)
+		return
 	}
+	_ = storage.WriteFileAtomic(np.storePath, data, 0600)
 }
 
 // evictStaleNodesLocked cleans up nodes that have been offline or unseen for an extended period.

@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"sync"
 	"time"
+
+	"aimili-vpngate-go/pkg/storage"
 )
 
 type NodeReputation struct {
@@ -26,15 +28,44 @@ type ReputationManager struct {
 	filePath string
 	mu       sync.RWMutex
 	records  map[string]*NodeReputation // key: IP
+	writer   *storage.DebouncedWriter
 }
 
 func NewReputationManager(dataDir string) *ReputationManager {
+	path := filepath.Join(dataDir, "node_reputation.json")
 	rm := &ReputationManager{
-		filePath: filepath.Join(dataDir, "node_reputation.json"),
+		filePath: path,
 		records:  make(map[string]*NodeReputation),
 	}
+	rm.writer = storage.NewDebouncedWriter(path, 0600, 0, rm.encodeSnapshot)
 	rm.load()
 	return rm
+}
+
+func (rm *ReputationManager) SetPersistDebounce(delay time.Duration) {
+	if rm != nil && rm.writer != nil {
+		rm.writer.SetDelay(delay)
+	}
+}
+
+func (rm *ReputationManager) Flush() error {
+	if rm == nil || rm.writer == nil {
+		return nil
+	}
+	return rm.writer.Flush()
+}
+
+func (rm *ReputationManager) Close() error {
+	if rm == nil || rm.writer == nil {
+		return nil
+	}
+	return rm.writer.Close()
+}
+
+func (rm *ReputationManager) encodeSnapshot() ([]byte, error) {
+	rm.mu.RLock()
+	defer rm.mu.RUnlock()
+	return json.MarshalIndent(rm.records, "", "  ")
 }
 
 func (rm *ReputationManager) load() {
@@ -53,15 +84,19 @@ func (rm *ReputationManager) load() {
 }
 
 func (rm *ReputationManager) saveLocked() {
+	if rm.writer != nil && rm.writer.IsDebounced() {
+		rm.writer.MarkDirty()
+		return
+	}
 	data, err := json.MarshalIndent(rm.records, "", "  ")
 	if err != nil {
 		return
 	}
-	tmp := rm.filePath + ".tmp"
-	if err := os.WriteFile(tmp, data, 0600); err == nil {
-		_ = os.Chmod(tmp, 0600)
-		_ = os.Rename(tmp, rm.filePath)
+	if rm.writer != nil {
+		_ = rm.writer.WriteDirect(data)
+		return
 	}
+	_ = storage.WriteFileAtomic(rm.filePath, data, 0600)
 }
 
 func (rm *ReputationManager) GetOrCreateLocked(ip, nodeID string) *NodeReputation {

@@ -962,6 +962,23 @@ func (p *Pool) GetTunnel(id string) *Tunnel {
 	return p.tunnels[id]
 }
 
+// PrimaryTunnel returns the active non-probe primary tunnel (DevIndex == 0),
+// unifying Kernel OpenVPN (tun0) and Userland SSTP (primary-userland) lookups.
+func (p *Pool) PrimaryTunnel() *Tunnel {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	for _, t := range p.tunnels {
+		if t == nil || t.IsProbe || t.DevIndex != 0 {
+			continue
+		}
+		st := t.GetStatus()
+		if st == StatusConnecting || st == StatusConnected {
+			return t
+		}
+	}
+	return nil
+}
+
 func (p *Pool) GetHealthyTunnels(targetIDs []string) []*Tunnel {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
@@ -1010,6 +1027,19 @@ func (p *Pool) GetHealthyTunnels(targetIDs []string) []*Tunnel {
 	return healthy
 }
 
+func (p *Pool) SetPersistDebounce(delay time.Duration) {
+	if p != nil && p.unlockDetector != nil {
+		p.unlockDetector.SetPersistDebounce(delay)
+	}
+}
+
+func (p *Pool) Flush() error {
+	if p != nil && p.unlockDetector != nil {
+		return p.unlockDetector.Flush()
+	}
+	return nil
+}
+
 func (p *Pool) CloseAll() {
 	p.mu.RLock()
 	ids := make([]string, 0, len(p.tunnels))
@@ -1020,6 +1050,9 @@ func (p *Pool) CloseAll() {
 
 	for _, id := range ids {
 		_ = p.StopTunnel(id)
+	}
+	if p.unlockDetector != nil {
+		_ = p.unlockDetector.Close()
 	}
 }
 

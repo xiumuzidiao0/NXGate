@@ -170,3 +170,20 @@ func TestManagerAutoRotateGuardAndUserlandDialer(t *testing.T) {
 		t.Fatal("expected autoRotateGuard to be registered and callable")
 	}
 }
+
+func TestManagerDisconnectClearsPrimaryPoolTunnel(t *testing.T) {
+	t.Setenv("DRIVER_MODE", "userland")
+	cfg := &config.Config{DataDir: t.TempDir()}
+	np := nodes.NewNodePool(cfg)
+	tp := tunnel.NewPool(cfg, np)
+	mgr := NewManager(cfg, np, tp)
+
+	// Verify Disconnect safely completes without deadlock even when tunnelPool is attached
+	// and primaryID is empty or already stopped.
+	mgr.SetActiveNodeForTest(&nodes.Node{ID: "n-primary", IP: "198.51.100.5", CountryShort: "JP"})
+	mgr.Disconnect("unit test teardown")
+	snap := mgr.Snapshot()
+	if snap.Status != StatusDisconnected || snap.ActiveNodeID != "" {
+		t.Fatalf("expected clean disconnected snapshot after Disconnect, got %+v", snap)
+	}
+}

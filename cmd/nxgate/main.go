@@ -77,7 +77,9 @@ func main() {
 
 	// Initialize components
 	nodePool := nodes.NewNodePool(cfg)
+	nodePool.SetPersistDebounce(1500 * time.Millisecond)
 	tunnelPool := tunnel.NewPool(cfg, nodePool)
+	tunnelPool.SetPersistDebounce(1500 * time.Millisecond)
 	vpnMgr := vpn.NewManager(cfg, nodePool, tunnelPool)
 	dynamicGroupMgr := tunnel.NewDynamicGroupManager(cfg, tunnelPool, nodePool)
 	dynamicGroupMgr.SetPrimaryConnector(vpnMgr)
@@ -277,6 +279,9 @@ func main() {
 	case <-waitDone:
 	case <-time.After(3 * time.Second):
 		stats.LogWarn("Main", "等待后台 VPN 协程退出超时，继续退出进程")
+	}
+	if err := nodePool.Close(); err != nil {
+		stats.LogWarn("Main", "退出时刷新节点库持久化缓存失败: %v", err)
 	}
 	stats.LogInfo("Main", "NXGate 服务已成功安全停止。")
 }

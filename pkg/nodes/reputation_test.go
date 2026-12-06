@@ -2,6 +2,9 @@ package nodes
 
 import (
 	"testing"
+	"time"
+
+	"aimili-vpngate-go/pkg/config"
 )
 
 func TestReputationManager(t *testing.T) {
@@ -38,5 +41,48 @@ func TestReputationManager(t *testing.T) {
 	rm2 := NewReputationManager(tempDir)
 	if s := rm2.GetScore(ip); s != 42 {
 		t.Fatalf("expected persisted score 42, got %d", s)
+	}
+}
+
+func TestNodePoolAndReputationDebouncedPersistence(t *testing.T) {
+	tempDir := t.TempDir()
+	cfg := &config.Config{DataDir: tempDir}
+	np := NewNodePool(cfg)
+	np.SetPersistDebounce(100 * time.Millisecond)
+
+	node := &Node{
+		ID:           "198.51.100.77:443",
+		IP:           "198.51.100.77",
+		Port:         443,
+		Proto:        "tcp",
+		CountryShort: "JP",
+		FirstSeen:    time.Now(),
+		LastSeen:     time.Now(),
+	}
+	np.SetCandidatesForTest([]*Node{node})
+
+	// Burst 10 rapid mutations within the debounce window.
+	for i := 0; i < 10; i++ {
+		np.Reputation().RecordSuccess(node.IP, node.ID)
+		np.ApplyDeepProbeResult(node.ID, 20+i, true, true, 443, nil)
+	}
+
+	if err := np.Close(); err != nil {
+		t.Fatalf("nodePool Close: %v", err)
+	}
+	if flushes := np.reputation.writer.FlushCount(); flushes != 1 {
+		t.Fatalf("expected reputation burst of 10 writes to coalesce into 1 flush, got %d", flushes)
+	}
+	if flushes := np.storeWriter.FlushCount(); flushes != 1 {
+		t.Fatalf("expected nodes_store burst of 10 writes to coalesce into 1 flush, got %d", flushes)
+	}
+
+	reloaded := NewNodePool(cfg)
+	gotNode := reloaded.GetNodeByID(node.ID)
+	if gotNode == nil || gotNode.ProbeStatus != "connected" || gotNode.LatencyMs != 29 || gotNode.SSTPPort != 443 {
+		t.Fatalf("expected latest coalesced node state persisted after Close, got %+v", gotNode)
+	}
+	if score := reloaded.Reputation().GetScore(node.IP); score != 100 {
+		t.Fatalf("expected coalesced reputation score 100, got %d", score)
 	}
 }

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"aimili-vpngate-go/pkg/stats"
+	"aimili-vpngate-go/pkg/storage"
 )
 
 type IPCacheEntry struct {
@@ -38,19 +39,48 @@ type IPEnricher struct {
 	cache               map[string]*IPCacheEntry
 	client              *http.Client
 	residentialDetector *ResidentialDetector
+	writer              *storage.DebouncedWriter
 }
 
 func NewIPEnricher(dataDir string) *IPEnricher {
+	cachePath := filepath.Join(dataDir, "ip_cache.json")
 	e := &IPEnricher{
-		cachePath: filepath.Join(dataDir, "ip_cache.json"),
+		cachePath: cachePath,
 		cache:     make(map[string]*IPCacheEntry),
 		client: &http.Client{
 			Timeout: 15 * time.Second,
 		},
 		residentialDetector: NewResidentialDetector(),
 	}
+	e.writer = storage.NewDebouncedWriter(cachePath, 0600, 0, e.encodeCacheSnapshot)
 	e.loadCache()
 	return e
+}
+
+func (e *IPEnricher) SetPersistDebounce(delay time.Duration) {
+	if e != nil && e.writer != nil {
+		e.writer.SetDelay(delay)
+	}
+}
+
+func (e *IPEnricher) Flush() error {
+	if e == nil || e.writer == nil {
+		return nil
+	}
+	return e.writer.Flush()
+}
+
+func (e *IPEnricher) Close() error {
+	if e == nil || e.writer == nil {
+		return nil
+	}
+	return e.writer.Close()
+}
+
+func (e *IPEnricher) encodeCacheSnapshot() ([]byte, error) {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return json.MarshalIndent(e.cache, "", "  ")
 }
 
 func (e *IPEnricher) loadCache() {
@@ -79,15 +109,19 @@ func (e *IPEnricher) loadCache() {
 }
 
 func (e *IPEnricher) saveCacheLocked() {
+	if e.writer != nil && e.writer.IsDebounced() {
+		e.writer.MarkDirty()
+		return
+	}
 	data, err := json.MarshalIndent(e.cache, "", "  ")
 	if err != nil {
 		return
 	}
-	tmp := e.cachePath + ".tmp"
-	if err := os.WriteFile(tmp, data, 0600); err == nil {
-		_ = os.Chmod(tmp, 0600)
-		_ = os.Rename(tmp, e.cachePath)
+	if e.writer != nil {
+		_ = e.writer.WriteDirect(data)
+		return
 	}
+	_ = storage.WriteFileAtomic(e.cachePath, data, 0600)
 }
 
 type ipApiItem struct {

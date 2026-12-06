@@ -14,6 +14,7 @@ import (
 
 	"aimili-vpngate-go/pkg/nodes"
 	"aimili-vpngate-go/pkg/stats"
+	"aimili-vpngate-go/pkg/storage"
 )
 
 type ServiceUnlockStatus = nodes.ServiceUnlockStatus
@@ -30,15 +31,44 @@ type UnlockDetector struct {
 	cachePath string
 	mu        sync.RWMutex
 	cache     map[string]*UnlockResult
+	writer    *storage.DebouncedWriter
 }
 
 func NewUnlockDetector(dataDir string) *UnlockDetector {
+	cachePath := filepath.Join(dataDir, "unlock_cache.json")
 	d := &UnlockDetector{
-		cachePath: filepath.Join(dataDir, "unlock_cache.json"),
+		cachePath: cachePath,
 		cache:     make(map[string]*UnlockResult),
 	}
+	d.writer = storage.NewDebouncedWriter(cachePath, 0600, 0, d.encodeCacheSnapshot)
 	d.load()
 	return d
+}
+
+func (d *UnlockDetector) SetPersistDebounce(delay time.Duration) {
+	if d != nil && d.writer != nil {
+		d.writer.SetDelay(delay)
+	}
+}
+
+func (d *UnlockDetector) Flush() error {
+	if d == nil || d.writer == nil {
+		return nil
+	}
+	return d.writer.Flush()
+}
+
+func (d *UnlockDetector) Close() error {
+	if d == nil || d.writer == nil {
+		return nil
+	}
+	return d.writer.Close()
+}
+
+func (d *UnlockDetector) encodeCacheSnapshot() ([]byte, error) {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	return json.MarshalIndent(d.cache, "", "  ")
 }
 
 func (d *UnlockDetector) load() {
@@ -65,15 +95,19 @@ func (d *UnlockDetector) load() {
 }
 
 func (d *UnlockDetector) saveLocked() {
+	if d.writer != nil && d.writer.IsDebounced() {
+		d.writer.MarkDirty()
+		return
+	}
 	data, err := json.MarshalIndent(d.cache, "", "  ")
 	if err != nil {
 		return
 	}
-	tmp := d.cachePath + ".tmp"
-	if err := os.WriteFile(tmp, data, 0600); err == nil {
-		_ = os.Chmod(tmp, 0600)
-		_ = os.Rename(tmp, d.cachePath)
+	if d.writer != nil {
+		_ = d.writer.WriteDirect(data)
+		return
 	}
+	_ = storage.WriteFileAtomic(d.cachePath, data, 0600)
 }
 
 func (d *UnlockDetector) GetUnlock(ip string) *UnlockResult {
