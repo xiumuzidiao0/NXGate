@@ -153,7 +153,7 @@ for f in "${sh_files[@]}"; do
     fi
 done
 if command -v shellcheck >/dev/null 2>&1; then
-    shellcheck --severity=error install.sh scripts/verify.sh
+    shellcheck --severity=error install.sh scripts/verify.sh scripts/build.sh scripts/check-version.sh scripts/singbox/src/download.sh
 fi
 echo -e "${GREEN}[ok] Shell scripts validated (${#sh_files[@]} files)${PLAIN}"
 

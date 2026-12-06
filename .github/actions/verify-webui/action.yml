@@ -1,0 +1,41 @@
+name: Verify WebUI Bundle, i18n, and Playwright Smoke
+description: Shared WebUI asset freshness, i18n, status transport, and multi-viewport Playwright smoke checks.
+
+runs:
+  using: composite
+  steps:
+    - name: Set up Node.js
+      uses: actions/setup-node@v7
+      with:
+        node-version: "22"
+        cache: "npm"
+        cache-dependency-path: web/package-lock.json
+
+    - name: Install Dependencies & Verify Bundles + Unit Tests
+      shell: bash
+      run: |
+        npm --prefix web ci --no-audit --no-fund
+        npm --prefix web run build
+        git diff --exit-code web/dist/app.js web/dist/styles.css
+        npm --prefix web run test:i18n
+        npm --prefix web run test:status
+
+    - name: Cache Playwright Chromium
+      id: playwright-cache
+      uses: actions/cache@v6
+      with:
+        path: ~/.cache/ms-playwright
+        key: ${{ runner.os }}-${{ runner.arch }}-playwright-${{ hashFiles('web/package-lock.json') }}
+
+    - name: Install Playwright Chromium
+      shell: bash
+      run: |
+        if [ "${{ steps.playwright-cache.outputs.cache-hit }}" = "true" ]; then
+          npx --prefix web playwright install-deps chromium
+        else
+          npx --prefix web playwright install --with-deps chromium
+        fi
+
+    - name: Run WebUI Playwright Smoke Tests
+      shell: bash
+      run: npm --prefix web run test:ui

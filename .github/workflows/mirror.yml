@@ -5,6 +5,10 @@ on:
     - cron: '0 */6 * * *'
   workflow_dispatch:
 
+concurrency:
+  group: update-vpngate-mirror
+  cancel-in-progress: false
+
 permissions:
   contents: write
 
@@ -15,12 +19,15 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Checkout Code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: true
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+          cache: true
 
       - name: Fetch and Validate Latest VPNGate Nodes
         run: |
@@ -40,17 +47,17 @@ jobs:
         run: |
           git config --global user.name "github-actions[bot]"
           git config --global user.email "github-actions[bot]@users.noreply.github.com"
-          
+
           # Stage mirror files in a temp directory
           TMP_MIRROR_DIR=$(mktemp -d)
           cp -r mirror/* "${TMP_MIRROR_DIR}/"
-          
+
           # Switch to an orphan data branch (only keeps latest snapshot, zero historical bloat)
           git checkout --orphan data
           git rm -rf .
           mkdir -p mirror
           cp -r "${TMP_MIRROR_DIR}"/* mirror/
-          
+
           git add mirror/
           git commit -m "chore: automated VPNGate mirror snapshot [skip ci]"
           git push -f origin data

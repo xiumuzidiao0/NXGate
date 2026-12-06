@@ -1,10 +1,21 @@
-# Stage 1: Build the binary
-FROM golang:1.26.11-alpine AS builder
+# Stage 1: Native cross-compilation on the build host (avoids slow QEMU Go builds)
+FROM --platform=$BUILDPLATFORM golang:1.26.11-alpine AS builder
+
+ARG TARGETOS=linux
+ARG TARGETARCH
 
 WORKDIR /src
-COPY . .
 ENV GOTOOLCHAIN=auto
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /bin/nxgate ./cmd/nxgate
+
+COPY go.mod go.sum ./
+RUN --mount=type=cache,target=/go/pkg/mod \
+    go mod download
+
+COPY . .
+RUN --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
+    go build -trimpath -ldflags="-s -w" -o /bin/nxgate ./cmd/nxgate
 
 # Stage 2: Minimal runtime image (<25MB)
 FROM alpine:3.20

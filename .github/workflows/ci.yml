@@ -2,10 +2,9 @@ name: CI Test & Build Validation
 
 on:
   push:
-    branches: [ "**" ]
+    branches-ignore: [ "data" ]
   pull_request:
     branches: [ "main" ]
-
   workflow_dispatch:
     inputs:
       network_integration:
@@ -14,76 +13,92 @@ on:
         default: false
         type: boolean
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.head.ref || github.ref_name }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 permissions:
   contents: read
 
 jobs:
-  test:
-    name: Test & Validate
+  changes:
+    name: Detect Changed Surfaces
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-
+    timeout-minutes: 5
+    outputs:
+      go: ${{ steps.filter.outputs.go }}
+      web: ${{ steps.filter.outputs.web }}
+      android: ${{ steps.filter.outputs.android }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/checkout@v7
         with:
-          go-version-file: go.mod
-          cache: true
+          fetch-depth: 0
 
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: "20"
-          cache: "npm"
-          cache-dependency-path: web/package-lock.json
-
-      - name: Run Offline Installer Regressions
+      - name: Compute affected surfaces
+        id: filter
+        shell: bash
         run: |
-          bash -n install.sh
-          bash -n scripts/singbox/src/download.sh
-          shellcheck --severity=error install.sh scripts/singbox/src/download.sh
-          python3 scripts/tests/test_installer.py
-          python3 scripts/tests/test_downloads.py
-          bash scripts/test-security-cli.sh
+          set -euo pipefail
+          # Always run full cross-surface CI on main and manual dispatch.
+          if [ "${{ github.ref }}" = "refs/heads/main" ] || [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            {
+              echo "go=true"
+              echo "web=true"
+              echo "android=true"
+            } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
 
-      - name: Check version consistency
-        run: |
-          chmod +x scripts/check-version.sh
-          ./scripts/check-version.sh
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            BASE_SHA="${{ github.event.pull_request.base.sha }}"
+          else
+            BASE_SHA="${{ github.event.before }}"
+          fi
 
-      - name: Run Code Audit & Vulnerability Scanning
-        run: |
-          go vet ./...
-          go install golang.org/x/vuln/cmd/govulncheck@v1.9.0
-          govulncheck ./...
+          if [ -z "$BASE_SHA" ] || [ "$BASE_SHA" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
+            {
+              echo "go=true"
+              echo "web=true"
+              echo "android=true"
+            } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
 
-      - name: Run Go Unit Tests
-        run: |
-          go test -v -count=1 ./...
+          CHANGED="$(git diff --name-only "${BASE_SHA}...HEAD")"
+          echo "Changed files:"
+          echo "$CHANGED"
 
-      - name: Run Security and Optimization Race Regressions
-        run: go test -race ./pkg/dns ./pkg/config ./pkg/nodes ./pkg/proxy ./pkg/sstp ./pkg/server ./pkg/tunnel -run 'TestSecurity|TestOptimization' -count=1
+          go_hit="false"
+          web_hit="false"
+          android_hit="false"
+          if printf '%s\n' "$CHANGED" | grep -qE '^(cmd/|pkg/|scripts/|web/dist/|go\.mod|go\.sum|install\.sh|VERSION|Dockerfile|\.dockerignore|\.github/(workflows/ci\.yml|actions/verify-go-and-ops/))'; then
+            go_hit="true"
+          fi
+          if printf '%s\n' "$CHANGED" | grep -qE '^(web/|scripts/verify\.sh|VERSION|\.github/(workflows/ci\.yml|actions/verify-webui/))'; then
+            web_hit="true"
+          fi
+          if printf '%s\n' "$CHANGED" | grep -qE '^(android/|VERSION|\.github/workflows/ci\.yml)'; then
+            android_hit="true"
+          fi
+          {
+            echo "go=${go_hit}"
+            echo "web=${web_hit}"
+            echo "android=${android_hit}"
+          } >> "$GITHUB_OUTPUT"
 
-      - name: Run sing-box API Regression Tests
-        run: |
-          chmod +x scripts/singbox/tests/test_api.sh
-          bash scripts/singbox/tests/test_api.sh
+  go-and-ops:
+    name: Go, Shell & Multi-arch Build
+    needs: changes
+    if: needs.changes.outputs.go == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
 
-      - name: Build and Check Web Assets & Unit Tests
-        run: |
-          npm --prefix web install --no-audit --no-fund
-          npm --prefix web run build
-          git diff --exit-code web/dist/app.js web/dist/styles.css
-          npm --prefix web run test:i18n
-          npm --prefix web run test:status
-
-      - name: Run WebUI Playwright Smoke Tests
-        run: |
-          npx --prefix web playwright install --with-deps chromium
-          npm --prefix web run test:ui
+      - name: Verify Go, Shell, and Security Gates
+        uses: ./.github/actions/verify-go-and-ops
 
       - name: Verify Multi-arch Compilation
         run: |
@@ -91,19 +106,36 @@ jobs:
           ./scripts/build.sh
           ls -lh dist/
 
+  webui:
+    name: WebUI Bundle & Playwright Smoke
+    needs: changes
+    if: needs.changes.outputs.web == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Verify WebUI Bundle, i18n, and Playwright Smoke
+        uses: ./.github/actions/verify-webui
+
   android-test:
     name: Android Unit Tests
+    needs: changes
+    if: needs.changes.outputs.android == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
+
       - name: Set up JDK 21
-        uses: actions/setup-java@v5
+        uses: actions/setup-java@v6
         with:
           distribution: "temurin"
           java-version: "21"
           cache: "gradle"
+
       - name: Run Android debug unit tests
         working-directory: android
         run: |
@@ -117,8 +149,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+          cache: true
       - run: go test -tags=integration ./pkg/nodes ./pkg/tunnel -run '^TestIntegration' -count=1 -timeout=3m

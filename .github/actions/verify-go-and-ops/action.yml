@@ -1,0 +1,91 @@
+name: Verify Go, Shell, and Security Gates
+description: Shared Go, shell, architecture-invariant, govulncheck, and full race test verification for CI and Release workflows.
+
+inputs:
+  verify-tag-version:
+    description: Assert that GITHUB_REF tag matches VERSION file
+    required: false
+    default: "false"
+  go-test-verbose:
+    description: Run go test with -v flag
+    required: false
+    default: "false"
+
+runs:
+  using: composite
+  steps:
+    - name: Set up Go
+      uses: actions/setup-go@v7
+      with:
+        go-version-file: go.mod
+        cache: true
+
+    - name: Verify Version Consistency
+      shell: bash
+      run: |
+        chmod +x scripts/check-version.sh
+        ./scripts/check-version.sh
+        if [ "${{ inputs.verify-tag-version }}" = "true" ]; then
+          TAG_VER="${GITHUB_REF#refs/tags/v}"
+          CODE_VER="$(tr -d '\r\n ' < VERSION)"
+          if [ "$TAG_VER" != "$CODE_VER" ]; then
+            echo "::error::Git Tag (v$TAG_VER) 与代码定义版本 (v$CODE_VER) 不一致！请使用 ./scripts/check-version.sh --set 进行统一。"
+            exit 1
+          fi
+        fi
+
+    - name: Check Static Architecture Invariants & Shell Scripts
+      shell: bash
+      run: |
+        set -euo pipefail
+        if ! awk '/func sstpTLSConfig/,/^}/' pkg/sstp/tunnel.go | grep -q 'InsecureSkipVerify: true'; then
+          echo "::error::pkg/sstp/tunnel.go sstpTLSConfig must keep InsecureSkipVerify: true (per [MS-SSTP])"
+          exit 1
+        fi
+        if ! awk '/func \(t \*Tunnel\) IsHealthy/,/^}/' pkg/tunnel/model.go | grep -q 'userlandHealthyLocked'; then
+          echo "::error::pkg/tunnel/model.go IsHealthy() must check userlandHealthyLocked()"
+          exit 1
+        fi
+        if ! grep -q '\.mindmap-canvas' web/dist/styles.css || ! grep -q 'overflow-x: clip' web/dist/styles.css; then
+          echo "::error::web/dist/styles.css must retain .mindmap-canvas containment and overflow-x: clip"
+          exit 1
+        fi
+        while IFS= read -r -d '' f; do
+          bash -n "$f"
+        done < <(find . -maxdepth 4 \( -name "install.sh" -o -path "./scripts/*.sh" -o -path "./scripts/*/*.sh" \) -type f -print0)
+        shellcheck --severity=error install.sh scripts/verify.sh scripts/build.sh scripts/check-version.sh scripts/singbox/src/download.sh
+
+    - name: Run Offline Installer & sing-box API Regressions
+      shell: bash
+      run: |
+        python3 scripts/tests/test_installer.py
+        python3 scripts/tests/test_downloads.py
+        bash scripts/test-security-cli.sh
+        chmod +x scripts/singbox/tests/test_api.sh
+        bash scripts/singbox/tests/test_api.sh
+
+    - name: Cache govulncheck Binary
+      id: govulncheck-cache
+      uses: actions/cache@v6
+      with:
+        path: ~/go/bin/govulncheck
+        key: ${{ runner.os }}-${{ runner.arch }}-govulncheck-v1.9.0-${{ hashFiles('go.mod') }}
+
+    - name: Run Code Audit & Vulnerability Scanning
+      shell: bash
+      run: |
+        export PATH="$(go env GOPATH)/bin:${PATH}"
+        go vet ./...
+        if ! command -v govulncheck >/dev/null 2>&1; then
+          go install golang.org/x/vuln/cmd/govulncheck@v1.9.0
+        fi
+        govulncheck ./...
+
+    - name: Run Full Go Test Suite with Race Detector
+      shell: bash
+      run: |
+        if [ "${{ inputs.go-test-verbose }}" = "true" ]; then
+          go test -v -race -count=1 ./...
+        else
+          go test -race -count=1 ./...
+        fi
