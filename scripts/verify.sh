@@ -181,10 +181,16 @@ if should_check_scope 'web/'; then
     fi
 
     tmp_bundle="$(mktemp)"
-    trap 'rm -f "$tmp_bundle"' EXIT
-    ./web/node_modules/.bin/esbuild web/src/app.js --bundle --minify-whitespace --minify-syntax --format=iife --target=es2020 "--outfile=${tmp_bundle}"
+    tmp_css="$(mktemp)"
+    trap 'rm -f "$tmp_bundle" "$tmp_css"' EXIT
+    (cd "$ROOT_DIR/web" && ./node_modules/.bin/esbuild src/app.js --bundle --minify-whitespace --minify-syntax --format=iife --target=es2020 "--outfile=${tmp_bundle}")
     if ! cmp -s "$tmp_bundle" "web/dist/app.js"; then
         echo -e "${RED}[fail] web/dist/app.js is out of sync with web/src/**. Run: npm --prefix web run build${PLAIN}" >&2
+        exit 1
+    fi
+    (cd "$ROOT_DIR/web" && ./node_modules/.bin/esbuild src/styles/main.css --bundle --external:fonts/* "--outfile=${tmp_css}")
+    if ! cmp -s "$tmp_css" "web/dist/styles.css"; then
+        echo -e "${RED}[fail] web/dist/styles.css is out of sync with web/src/styles/**. Run: npm --prefix web run build${PLAIN}" >&2
         exit 1
     fi
 

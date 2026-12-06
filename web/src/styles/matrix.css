@@ -1,0 +1,632 @@
+        /* ===================================================
+           Egress Routing Pipeline Flow Topology (Cloud-Native)
+           =================================================== */
+        .mindmap-canvas {
+            width: 100%;
+            max-width: 100%;
+            min-width: 0;
+            overflow-x: auto;
+            overflow-y: hidden;
+            -webkit-overflow-scrolling: touch;
+            overscroll-behavior-x: contain;
+            padding-bottom: 6px;
+        }
+        /* 3-Stage Guide Header Bar */
+        .topo-stage-bar {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            padding: 10px 16px;
+            margin-bottom: 20px;
+            border-radius: 10px;
+            background: var(--surface-2);
+            border: 1px solid var(--border-subtle);
+            min-width: 820px;
+        }
+        .topo-stage-item {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+        .topo-stage-item.stage-1 { width: 190px; flex-shrink: 0; }
+        .topo-stage-item.stage-2 { width: 250px; flex-shrink: 0; }
+        .topo-stage-item.stage-3 { flex: 1; min-width: 320px; }
+        .topo-stage-num {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 22px;
+            height: 22px;
+            border-radius: 6px;
+            background: var(--primary-soft);
+            color: var(--primary);
+            font-size: 11px;
+            font-weight: 700;
+            font-family: monospace;
+        }
+        .topo-stage-text {
+            display: flex;
+            flex-direction: column;
+        }
+        .topo-stage-text strong {
+            font-size: 12px;
+            font-weight: 600;
+            color: var(--text-main);
+            line-height: 1.2;
+        }
+        .topo-stage-text span {
+            font-size: 10px;
+            color: var(--text-muted);
+        }
+        .topo-stage-arrow {
+            color: var(--text-tertiary);
+            font-size: 12px;
+            opacity: 0.6;
+            margin: 0 4px;
+        }
+
+        /* Streams Container */
+        .pipeline-streams-container {
+            display: flex;
+            flex-direction: column;
+            gap: 18px;
+            min-width: 820px;
+            transition: opacity 0.2s ease;
+        }
+        .pipeline-stream-row {
+            display: flex;
+            align-items: center;
+            position: relative;
+            transition: opacity 0.2s ease, transform 0.2s ease;
+        }
+        .pipeline-streams-container:hover .pipeline-stream-row:not(:hover) {
+            opacity: 0.42;
+        }
+        .pipeline-stream-row:hover {
+            transform: translateX(2px);
+        }
+
+        /* Columns */
+        .topo-col-inbound {
+            width: 190px;
+            flex-shrink: 0;
+        }
+        .topo-col-routing {
+            width: 250px;
+            flex-shrink: 0;
+        }
+        .topo-col-egress {
+            flex: 1;
+            min-width: 320px;
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+        }
+
+        /* SVG Curved Connectors */
+        .topo-svg-connector {
+            width: 50px;
+            flex-shrink: 0;
+            overflow: visible;
+        }
+        .topo-wire {
+            fill: none;
+            stroke: var(--border-default);
+            stroke-width: 2px;
+            stroke-linecap: round;
+            transition: stroke 0.2s ease, stroke-width 0.2s ease;
+        }
+        .pipeline-stream-row:hover .topo-wire {
+            stroke: var(--primary);
+            stroke-width: 2.5px;
+        }
+        .pipeline-stream-row.is-fallback:hover .topo-wire {
+            stroke: var(--warning);
+        }
+        .topo-wire-flow {
+            fill: none;
+            stroke: var(--primary);
+            stroke-width: 2px;
+            stroke-linecap: round;
+            stroke-dasharray: 6 10;
+            animation: topoWireFlow 1.2s linear infinite;
+            opacity: 0.85;
+        }
+        .pipeline-stream-row.is-fallback .topo-wire-flow {
+            stroke: var(--warning);
+        }
+        @keyframes topoWireFlow {
+            from { stroke-dashoffset: 32; }
+            to { stroke-dashoffset: 0; }
+        }
+
+        /* Cards Design System */
+        .topo-node-card {
+            background: var(--surface-2);
+            border: 1px solid var(--border-default);
+            border-radius: 12px;
+            padding: 10px 14px;
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+            cursor: pointer;
+            transition: all 0.18s cubic-bezier(0.16, 1, 0.3, 1);
+            box-shadow: var(--shadow-sm);
+            position: relative;
+            user-select: none;
+        }
+        .topo-node-card:hover {
+            border-color: var(--primary);
+            background: var(--surface-3);
+            box-shadow: var(--primary-glow);
+            transform: translateY(-1.5px);
+        }
+        .topo-node-card:active {
+            transform: scale(0.985);
+        }
+        .topo-node-card:focus-visible {
+            outline: none;
+            box-shadow: var(--focus-ring);
+        }
+        .topo-node-card.is-fallback {
+            border-color: var(--warning);
+            background: color-mix(in srgb, var(--warning) 8%, var(--surface-2));
+        }
+
+        /* Inside Inbound Card */
+        .inbound-top-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 6px;
+        }
+        .inbound-port-title {
+            font-size: 13px;
+            font-weight: 700;
+            font-family: monospace;
+            color: var(--primary);
+        }
+        .inbound-meta-row {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            font-size: 11px;
+            color: var(--text-muted);
+        }
+
+        /* Inside Routing Card */
+        .routing-top-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 6px;
+        }
+        .routing-name-wrap {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+        .routing-group-name {
+            font-size: 13px;
+            font-weight: 600;
+            color: var(--text-main);
+        }
+        .routing-meta-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 6px;
+            font-size: 11px;
+            color: var(--text-muted);
+        }
+        .routing-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            padding: 2px 6px;
+            border-radius: 4px;
+            background: var(--surface-4);
+            color: var(--text-muted);
+            font-size: 10px;
+        }
+
+        /* Inside Egress Card */
+        .egress-top-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+        }
+        .egress-nic-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            padding: 1px 6px;
+            border-radius: 4px;
+            background: var(--primary-soft);
+            color: var(--primary);
+            font-size: 11px;
+            font-weight: 700;
+            font-family: monospace;
+        }
+        .egress-location {
+            font-size: 12px;
+            font-weight: 600;
+            color: var(--text-main);
+            display: flex;
+            align-items: center;
+            gap: 4px;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+        .egress-latency-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 2px;
+            padding: 1px 6px;
+            border-radius: 10px;
+            font-size: 11px;
+            font-weight: 600;
+        }
+        .egress-latency-pill.fast {
+            background: var(--success-soft);
+            color: var(--success);
+            border: 1px solid rgba(76, 195, 138, 0.25);
+        }
+        .egress-latency-pill.medium {
+            background: var(--warning-soft);
+            color: var(--warning);
+            border: 1px solid rgba(233, 165, 104, 0.25);
+        }
+        .egress-latency-pill.slow {
+            background: var(--danger-soft);
+            color: var(--danger);
+            border: 1px solid rgba(224, 117, 117, 0.25);
+        }
+        .egress-latency-pill.unknown {
+            background: var(--surface-4);
+            color: var(--text-muted);
+        }
+
+        .egress-ip-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+        }
+        .egress-ip-code {
+            font-family: monospace;
+            font-size: 11px;
+            color: var(--text-muted);
+        }
+        .egress-unlock-strip {
+            display: flex;
+            align-items: center;
+            gap: 4px;
+        }
+        .egress-unlock-dot {
+            font-size: 9px;
+            font-weight: 600;
+            padding: 1px 4px;
+            border-radius: 3px;
+            background: var(--surface-4);
+            color: var(--text-tertiary);
+        }
+        .egress-unlock-dot.ok {
+            background: rgba(76, 195, 138, 0.15);
+            color: var(--success);
+        }
+
+        /* Global Egress Topology Map */
+        .map-card {
+            margin-bottom: var(--space-4);
+            border-color: var(--border-soft);
+            background: var(--surface-2);
+        }
+        .map-container-wrap {
+            position: relative;
+            width: 100%;
+            height: 320px;
+            background: #09111d;
+            border-radius: var(--radius-md);
+            overflow: hidden;
+            transition: height var(--trans-normal), opacity var(--trans-normal);
+        }
+        .map-container-wrap.is-collapsed {
+            height: 0;
+            opacity: 0;
+            pointer-events: none;
+        }
+        .global-nodes-map {
+            width: 100%;
+            height: 100%;
+            background: #09111d;
+        }
+        .global-nodes-map .leaflet-tile-pane {
+            filter: brightness(0.95) contrast(1.05);
+        }
+        .leaflet-container {
+            font-family: inherit !important;
+            background: #09111d !important;
+        }
+        .leaflet-control-zoom {
+            display: none !important;
+        }
+        .leaflet-control-attribution {
+            background: rgba(9, 17, 29, 0.78) !important;
+            backdrop-filter: blur(8px);
+            color: var(--text-muted) !important;
+            border-radius: 6px 0 0 0;
+            font-size: 10px !important;
+        }
+        .leaflet-control-attribution a {
+            color: inherit !important;
+        }
+
+        /* Custom Vector Location Pins */
+        .node-pin-wrapper {
+            background: transparent;
+            border: 0;
+        }
+        .node-pin {
+            position: relative;
+            width: 16px;
+            height: 16px;
+            border-radius: 50%;
+            border: 2px solid #ffffff;
+            box-shadow: 0 0 10px rgba(0,0,0,0.6);
+            cursor: pointer;
+            transition: transform 0.2s cubic-bezier(0.34, 1.56, 0.64, 1);
+        }
+        .node-pin:hover {
+            transform: scale(1.4);
+            z-index: 1000 !important;
+        }
+        .node-pin.pin-primary {
+            background: #10b981;
+            border-color: #ecfdf5;
+            box-shadow: 0 0 14px #10b981;
+            animation: pin-pulse 2s infinite;
+        }
+        .node-pin.pin-dynamic {
+            background: #06b6d4;
+            border-color: #cffafe;
+            box-shadow: 0 0 12px #06b6d4;
+            animation: pin-pulse 2.5s infinite;
+        }
+        .node-pin.pin-pure {
+            background: #8b5cf6;
+            border-color: #f3e8ff;
+            box-shadow: 0 0 10px #8b5cf6;
+        }
+        .node-pin.pin-clean {
+            background: #3b82f6;
+            border-color: #dbeafe;
+        }
+        .node-pin.pin-elevated {
+            background: #f59e0b;
+            border-color: #fef3c7;
+        }
+        .node-pin.pin-high {
+            background: #f97316;
+            border-color: #ffedd5;
+        }
+        .node-pin.pin-critical {
+            background: #ef4444;
+            border-color: #fee2e2;
+        }
+
+        @keyframes pin-pulse {
+            0% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.7); }
+            70% { box-shadow: 0 0 0 12px rgba(16, 185, 129, 0); }
+            100% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0); }
+        }
+
+        /* Map Popup Styling */
+        .leaflet-popup-content-wrapper {
+            background: var(--surface-2) !important;
+            color: var(--text-main) !important;
+            border: 1px solid var(--border-soft) !important;
+            border-radius: var(--radius-md) !important;
+            box-shadow: var(--shadow-lg) !important;
+            backdrop-filter: blur(12px);
+            padding: 0 !important;
+        }
+        .leaflet-popup-content {
+            margin: 0 !important;
+            padding: 12px 14px !important;
+            min-width: 220px;
+            max-width: 290px;
+            font-size: 12px;
+            line-height: 1.5;
+        }
+        .leaflet-popup-tip {
+            background: var(--surface-2) !important;
+            border: 1px solid var(--border-soft) !important;
+        }
+        .map-popup-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            margin-bottom: 8px;
+            border-bottom: 1px solid var(--border-subtle);
+            padding-bottom: 6px;
+        }
+        .map-popup-title {
+            font-weight: 700;
+            font-size: 13px;
+            color: var(--text-main);
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+        .map-popup-body {
+            display: flex;
+            flex-direction: column;
+            gap: 5px;
+        }
+        .map-popup-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 8px;
+            font-size: 11px;
+        }
+        .map-popup-label {
+            color: var(--text-muted);
+        }
+        .map-popup-val {
+            font-weight: 600;
+            color: var(--text-main);
+        }
+        .map-popup-btn {
+            margin-top: 8px;
+            width: 100%;
+        }
+
+        /* Risk Badges */
+        .risk-badge {
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            padding: 1px 6px;
+            border-radius: 4px;
+            font-size: 10px;
+            font-weight: 600;
+        }
+        .risk-badge.pure {
+            background: rgba(139, 92, 246, 0.15);
+            color: #a78bfa;
+            border: 1px solid rgba(139, 92, 246, 0.3);
+        }
+        .risk-badge.clean {
+            background: rgba(59, 130, 246, 0.15);
+            color: #60a5fa;
+            border: 1px solid rgba(59, 130, 246, 0.3);
+        }
+        .risk-badge.elevated {
+            background: rgba(245, 158, 11, 0.15);
+            color: #fbbf24;
+            border: 1px solid rgba(245, 158, 11, 0.3);
+        }
+        .risk-badge.high {
+            background: rgba(249, 115, 22, 0.15);
+            color: #fb923c;
+            border: 1px solid rgba(249, 115, 22, 0.3);
+        }
+        .risk-badge.critical {
+            background: rgba(239, 68, 68, 0.15);
+            color: #f87171;
+            border: 1px solid rgba(239, 68, 68, 0.3);
+        }
+
+        .pool-scope-bar {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px 14px;
+            padding: 10px 12px;
+            margin-bottom: 12px;
+            background: var(--surface-3);
+            border: 1px solid var(--border-subtle);
+            border-radius: 10px;
+            min-width: 0;
+            max-width: 100%;
+        }
+        .pool-scope-tabs {
+            display: inline-flex;
+            flex-wrap: wrap;
+            gap: 6px;
+            min-width: 0;
+            max-width: 100%;
+        }
+        .pool-scope-btn {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            padding: 6px 12px;
+            border-radius: 8px;
+            border: 1px solid var(--border-default);
+            background: var(--surface-2);
+            color: var(--text-muted);
+            font-size: 13px;
+            font-weight: 500;
+            cursor: pointer;
+            transition: all 0.15s ease;
+        }
+        .pool-scope-btn:hover {
+            color: var(--text-main);
+            border-color: var(--border-strong);
+        }
+        .pool-scope-btn.active {
+            background: rgba(77, 202, 220, 0.14);
+            color: var(--primary);
+            border-color: var(--border-highlight);
+        }
+        .scope-count {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            min-width: 22px;
+            padding: 1px 6px;
+            border-radius: 999px;
+            font-size: 11px;
+            font-weight: 600;
+            background: rgba(255, 255, 255, 0.08);
+            color: inherit;
+        }
+        .pool-scope-meta {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 8px 10px;
+            min-width: 0;
+            max-width: 100%;
+            flex: 1 1 280px;
+            justify-content: flex-end;
+        }
+        .pool-scope-summary {
+            font-size: 12px;
+            line-height: 1.4;
+            color: var(--text-muted);
+            min-width: 0;
+        }
+        .badge-cold {
+            background: rgba(148, 163, 184, 0.14);
+            color: #cbd5e1;
+            border: 1px solid rgba(148, 163, 184, 0.28);
+        }
+        .settings-section {
+            margin: 14px 0;
+            padding: 12px 14px;
+            border-radius: 10px;
+            border: 1px solid var(--border-subtle);
+            background: var(--surface-3);
+        }
+        .settings-section-title {
+            font-size: 14px;
+            font-weight: 600;
+            color: var(--text-main);
+            margin-bottom: 4px;
+        }
+        .settings-section-desc {
+            display: block;
+            font-size: 12px;
+            color: var(--text-muted);
+            margin-bottom: 12px;
+            line-height: 1.45;
+        }
+
+        @media (max-width: 640px) {
+            .pool-scope-meta {
+                justify-content: flex-start;
+                flex-basis: 100%;
+            }
+        }
+

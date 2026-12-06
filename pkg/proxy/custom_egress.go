@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"aimili-vpngate-go/pkg/stats"
+	"aimili-vpngate-go/pkg/storage"
 )
 
 // CustomProxy represents a user-managed external outbound proxy (SOCKS5/HTTP/HTTPS).
@@ -423,11 +424,7 @@ func (m *CustomProxyManager) saveLocked() {
 	if err != nil {
 		return
 	}
-	tmp := m.filePath + ".tmp"
-	if err := os.WriteFile(tmp, data, 0600); err == nil {
-		_ = os.Chmod(tmp, 0600)
-		_ = os.Rename(tmp, m.filePath)
-	}
+	_ = storage.WriteFileAtomic(m.filePath, data, 0600)
 }
 
 // AddOrUpdate parses and stores a custom proxy definition.

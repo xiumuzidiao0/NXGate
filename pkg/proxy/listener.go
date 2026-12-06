@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"aimili-vpngate-go/pkg/config"
@@ -33,6 +34,8 @@ type PortListener struct {
 	host               string
 	scheduler          TunnelSelector
 	customProxyMgr     *CustomProxyManager
+	egressRegistry     *EgressRegistry
+	customRRCounter    atomic.Uint64
 	userlandDialer     func(ctx context.Context, network, addr string) (net.Conn, error)
 	userlandPacketConn func() (net.PacketConn, error)
 	listener           net.Listener
@@ -64,6 +67,10 @@ func NewPortListener(rule PortRule, cfg *config.Config, scheduler TunnelSelector
 
 func (l *PortListener) SetCustomProxyManager(m *CustomProxyManager) {
 	l.customProxyMgr = m
+}
+
+func (l *PortListener) SetEgressRegistry(r *EgressRegistry) {
+	l.egressRegistry = r
 }
 
 func (l *PortListener) SetUserlandDialer(dialer func(ctx context.Context, network, addr string) (net.Conn, error)) {
@@ -198,19 +205,19 @@ func (l *PortListener) dispatch(client net.Conn) {
 	devName := ""
 	var selectedTun *tunnel.Tunnel
 
-	// 1. Check if this port rule is bound to custom proxies
-	if len(l.rule.BoundCustomProxyIDs) > 0 && l.customProxyMgr != nil {
-		var candidates []*CustomProxy
-		for _, id := range l.rule.BoundCustomProxyIDs {
-			if cp := l.customProxyMgr.Get(id); cp != nil && cp.Enabled && cp.Healthy {
-				candidates = append(candidates, cp)
-			}
+	// 1. Check if this port rule is bound to custom proxies via unified EgressRegistry
+	if len(l.rule.BoundCustomProxyIDs) > 0 {
+		var candidates []EgressEndpoint
+		if l.egressRegistry != nil {
+			candidates = l.egressRegistry.ResolveByIDs("custom_proxy", l.rule.BoundCustomProxyIDs)
+		} else if l.customProxyMgr != nil {
+			tmpReg := NewEgressRegistry()
+			tmpReg.Register(NewCustomProxyProvider(l.customProxyMgr))
+			candidates = tmpReg.ResolveByIDs("custom_proxy", l.rule.BoundCustomProxyIDs)
 		}
 		if len(candidates) > 0 {
-			chosen := candidates[time.Now().UnixNano()%int64(len(candidates))]
-			dialer = func(ctx context.Context, network, addr string) (net.Conn, error) {
-				return chosen.DialContext(ctx, network, addr)
-			}
+			ordered := OrderEndpoints(candidates, l.rule.Policy, &l.customRRCounter)
+			dialer = DialEndpointsWithFailover(ordered, 3)
 		}
 	}
 

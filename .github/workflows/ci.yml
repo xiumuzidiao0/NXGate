@@ -76,7 +76,7 @@ jobs:
         run: |
           npm --prefix web install --no-audit --no-fund
           npm --prefix web run build
-          git diff --exit-code web/dist/app.js
+          git diff --exit-code web/dist/app.js web/dist/styles.css
           npm --prefix web run test:i18n
           npm --prefix web run test:status
 

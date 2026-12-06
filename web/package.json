@@ -2,7 +2,9 @@
   "name": "nxgate-webui-tests",
   "private": true,
   "scripts": {
-    "build": "esbuild src/app.js --bundle --minify-whitespace --minify-syntax --format=iife --target=es2020 --outfile=dist/app.js",
+    "build:js": "esbuild src/app.js --bundle --minify-whitespace --minify-syntax --format=iife --target=es2020 --outfile=dist/app.js",
+    "build:css": "esbuild src/styles/main.css --bundle --external:fonts/* --outfile=dist/styles.css",
+    "build": "npm run build:js && npm run build:css",
     "test": "npm run test:ui",
     "test:status": "node tests/status-transport.mjs",
     "test:ui": "node tests/ui-smoke.mjs",

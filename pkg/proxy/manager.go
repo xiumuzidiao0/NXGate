@@ -20,6 +20,7 @@ type MultiPortManager struct {
 	dynamicMgr     *tunnel.DynamicGroupManager
 	scheduler      TunnelSelector
 	customProxyMgr *CustomProxyManager
+	egressRegistry *EgressRegistry
 
 	mu        sync.RWMutex
 	listeners map[int]*PortListener
@@ -31,12 +32,20 @@ type MultiPortManager struct {
 
 func NewMultiPortManager(cfg *config.Config, tp *tunnel.Pool, dm *tunnel.DynamicGroupManager) *MultiPortManager {
 	ctx, cancel := context.WithCancel(context.Background())
+	customProxyMgr := NewCustomProxyManager(cfg.DataDir)
+	registry := NewEgressRegistry()
+	if tp != nil {
+		registry.Register(NewTunnelPoolProvider(tp))
+	}
+	registry.Register(NewCustomProxyProvider(customProxyMgr))
+
 	m := &MultiPortManager{
 		cfg:            cfg,
 		tunnelPool:     tp,
 		dynamicMgr:     dm,
 		scheduler:      NewScheduler(tp, dm),
-		customProxyMgr: NewCustomProxyManager(cfg.DataDir),
+		customProxyMgr: customProxyMgr,
+		egressRegistry: registry,
 		listeners:      make(map[int]*PortListener),
 		rulesPath:      filepath.Join(cfg.DataDir, "port_rules.json"),
 		ctx:            ctx,
@@ -113,6 +122,10 @@ func (m *MultiPortManager) GetCustomProxyManager() *CustomProxyManager {
 	return m.customProxyMgr
 }
 
+func (m *MultiPortManager) EgressRegistry() *EgressRegistry {
+	return m.egressRegistry
+}
+
 func (m *MultiPortManager) startListenerLocked(rule PortRule) {
 	if _, exists := m.listeners[rule.Port]; exists {
 		return
@@ -121,6 +134,9 @@ func (m *MultiPortManager) startListenerLocked(rule PortRule) {
 	listener := NewPortListener(rule, m.cfg, m.scheduler)
 	if m.customProxyMgr != nil {
 		listener.SetCustomProxyManager(m.customProxyMgr)
+	}
+	if m.egressRegistry != nil {
+		listener.SetEgressRegistry(m.egressRegistry)
 	}
 	m.listeners[rule.Port] = listener
 	go func() {
