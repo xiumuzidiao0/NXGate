@@ -1,6 +1,8 @@
 package com.nxgate.app.ui.screens.matrix
 
 import com.nxgate.app.util.groupDescription
+import com.nxgate.app.util.groupDiagnosticsFunnel
+import com.nxgate.app.util.groupDiagnosticsHeadline
 
 import com.nxgate.app.util.localized
 
@@ -192,6 +194,37 @@ fun DynamicGroupTab(
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onErrorContainer,
                                             fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
+                            }
+                            val diag = group.diagnostics
+                            if (diag != null && (
+                                group.activeTunnelIds.size < group.targetCount ||
+                                    group.inFallback ||
+                                    (diag.bottleneck.isNotEmpty() && diag.bottleneck != "healthy")
+                                )
+                            ) {
+                                Spacer(Modifier.height(6.dp))
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                                    ) {
+                                        Text(
+                                            text = strings.groupDiagnosticsHeadline(diag),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        Text(
+                                            text = strings.groupDiagnosticsFunnel(diag),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f)
                                         )
                                     }
                                 }

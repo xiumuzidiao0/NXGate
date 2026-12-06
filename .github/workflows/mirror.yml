@@ -12,6 +12,7 @@ jobs:
   update-mirror:
     name: Fetch & Update Mirror Snapshot
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
@@ -24,6 +25,16 @@ jobs:
       - name: Fetch and Validate Latest VPNGate Nodes
         run: |
           go run ./cmd/mirror
+          python3 -c '
+          import json, os, sys
+          csv_size = os.path.getsize("mirror/vpngate.csv")
+          gz_size = os.path.getsize("mirror/vpngate.csv.gz")
+          meta = json.load(open("mirror/vpngate.meta.json"))
+          rows = int(meta.get("row_count", 0))
+          if csv_size <= 0 or gz_size <= 0 or csv_size > 10 * 1024 * 1024 or rows < 10:
+              sys.exit(f"Mirror sanity check failed: csv={csv_size} gz={gz_size} rows={rows}")
+          print(f"Mirror sanity check passed: csv={csv_size}B gz={gz_size}B rows={rows}")
+          '
 
       - name: Publish Mirror Snapshot to Data Branch
         run: |

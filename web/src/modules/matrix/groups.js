@@ -160,6 +160,52 @@ function resolveGroupActiveExits(g) {
     return matched;
 }
 
+function renderGroupDiagnostics(g, activeCount, isEn) {
+    const d = g && g.diagnostics;
+    if (!d || typeof d !== 'object') return '';
+    const bottleneck = d.bottleneck || '';
+    const degraded = activeCount < (g.target_count || 1) || !!g.in_fallback || (bottleneck && bottleneck !== 'healthy');
+    if (!degraded) return '';
+
+    const reasonMap = {
+        pool_empty: isEn ? 'Node pool is empty, waiting for upstream sync' : '节点池为空，正在等待同步上游节点',
+        all_blacklisted: isEn ? 'All candidates are blacklisted or quarantined' : '全部候选节点已被拉黑或临时隔离',
+        no_country_match: isEn ? 'No nodes match target country / favorites filter' : '当前节点池无符合目标地区/收藏条件的节点',
+        no_ip_purity_match: isEn ? 'Country matched, but none meet IP type / purity criteria' : '目标地区有节点，但均不满足 IP 类型/纯净度要求',
+        no_unlock_match: isEn ? 'Candidates found, but none pass the unlock requirement' : '已有候选节点，但均不满足解锁要求',
+        all_in_use: isEn ? 'All matching nodes are occupied by primary or other groups' : '匹配节点均已被主出口或其他分流组占用',
+        dial_failed: isEn ? 'Dialed candidates failed handshake, egress, or unlock verification' : '候选节点拨号失败或未通过出网/解锁实测',
+        fallback_active: isEn ? 'Primary rule exhausted; running on fallback policy' : '主规则候选枯竭，已自动触发级联兜底策略',
+        connecting: isEn ? 'Establishing matching exit tunnel...' : '正在建立匹配的出口隧道...',
+        healthy: isEn ? 'Candidates healthy' : '候选筛选正常'
+    };
+    const headline = reasonMap[bottleneck] || (isEn ? 'Candidate selection degraded' : '候选节点筛选受限');
+
+    const steps = [
+        { label: isEn ? 'Pool' : '总池', val: Number(d.total_pool || 0), zeroHighlight: bottleneck === 'pool_empty' },
+        { label: isEn ? 'Active' : '未拉黑', val: Number(d.after_blacklist || 0), zeroHighlight: bottleneck === 'all_blacklisted' },
+        { label: isEn ? 'Region' : '地区', val: Number(d.after_country || 0), zeroHighlight: bottleneck === 'no_country_match' },
+        { label: isEn ? 'Purity' : '网络/纯净', val: Number(d.after_ip_type || 0), zeroHighlight: bottleneck === 'no_ip_purity_match' },
+        { label: isEn ? 'Unlock' : '解锁', val: Number(d.after_unlock || 0), zeroHighlight: bottleneck === 'no_unlock_match' },
+        { label: isEn ? 'Free' : '可用', val: Number(d.after_busy || 0), zeroHighlight: bottleneck === 'all_in_use' }
+    ];
+    const funnelHtml = steps.map((s, idx) => {
+        const cls = (s.zeroHighlight && s.val === 0) ? 'group-diag-step is-zero' : 'group-diag-step';
+        const arrow = idx > 0 ? '<span class="group-diag-arrow">→</span>' : '';
+        return `${arrow}<span class="${cls}">${escapeHtml(s.label)} <strong>${s.val}</strong></span>`;
+    }).join('');
+    const dialHtml = Number(d.attempted || 0) > 0
+        ? `<span class="group-diag-step ${Number(d.dial_failed || 0) > 0 ? 'is-zero' : ''}">${isEn ? 'Dial fail' : '拨号失败'} <strong>${Number(d.dial_failed || 0)}/${Number(d.attempted || 0)}</strong></span>`
+        : '';
+
+    return `
+        <div class="group-diag-box" data-bottleneck="${escapeHtml(bottleneck)}">
+            <div class="group-diag-title">🔍 ${escapeHtml(isEn ? 'Filter Funnel: ' : '筛选诊断：')}${escapeHtml(headline)}</div>
+            <div class="group-diag-funnel">${funnelHtml}${dialHtml}</div>
+        </div>
+    `;
+}
+
 export function renderDynamicGroups() {
     const container = document.getElementById('dynamic-groups-container');
     if (!container) return;
@@ -223,6 +269,7 @@ export function renderDynamicGroups() {
 
         const fallbackBadge = g.in_fallback ? `<span class="badge badge-warning" title="${escapeHtml(g.fallback_reason || '')}">${isEn ? 'Fallback Active' : '降级运行中'}</span>` : '';
         const fallbackReasonDiv = (g.in_fallback && g.fallback_reason) ? `<div class="text-xs text-warning mt-1">${escapeHtml(g.fallback_reason)}</div>` : '';
+        const diagHtml = renderGroupDiagnostics(g, activeCount, isEn);
 
         const favBadge = `<span class="badge badge-accent">⭐ ${isEn ? 'Favorites' : '收藏组'}</span>`;
         const isZeroTun = g.connect_mode === 'zero_tun' || g.connect_mode === 'sstp';
@@ -303,6 +350,7 @@ export function renderDynamicGroups() {
                             ${deleteBtn}
                         </div>
                     </div>
+                    ${diagHtml}
                     ${exitsHtml}
                 </div>
             </div>

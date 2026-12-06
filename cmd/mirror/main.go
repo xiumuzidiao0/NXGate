@@ -15,6 +15,11 @@ import (
 	"aimili-vpngate-go/pkg/nodes"
 )
 
+const (
+	minMirrorNodeCount = 10
+	maxMirrorBytes     = 10 * 1024 * 1024 // 10 MB guard (official feed is ~1-2 MB)
+)
+
 type MirrorMeta struct {
 	SchemaVersion int    `json:"schema_version"`
 	Source        string `json:"source"`
@@ -39,9 +44,18 @@ func main() {
 		os.Exit(1)
 	}
 
+	if len(result.Data) > maxMirrorBytes {
+		fmt.Printf("[Mirror] 数据体积异常 (%d 字节 > 上限 %d 字节)，已中止写入防止污染镜像分支\n", len(result.Data), maxMirrorBytes)
+		os.Exit(1)
+	}
+
 	parsed, err := nodes.ParseVPNGateCSV(result.Data, 0)
 	if err != nil {
 		fmt.Printf("[Mirror] 数据校验失败: %v\n", err)
+		os.Exit(1)
+	}
+	if len(parsed) < minMirrorNodeCount {
+		fmt.Printf("[Mirror] 有效节点数过少 (%d < 下限 %d)，已中止写入以保留现有镜像\n", len(parsed), minMirrorNodeCount)
 		os.Exit(1)
 	}
 

@@ -1,5 +1,7 @@
 package com.nxgate.app.data
 
+import com.nxgate.app.model.DynamicGroupCard
+import com.nxgate.app.model.GroupDiagnostics
 import com.nxgate.app.model.MasterGatewayInfo
 import com.nxgate.app.model.NodeDeepProbeJob
 import com.nxgate.app.model.NodeDeepProbeResult
@@ -32,7 +34,8 @@ internal fun parseTunnelItem(obj: JSONObject, index: Int): TunnelItem {
     }
 
     val unlockObj = obj.optJSONObject("unlock")
-    val throughputBps = unlockObj?.optLong("throughput_bps", 0) ?: 0
+    val throughputBps = unlockObj?.optLong("throughput_bytes_per_sec", 0)?.takeIf { it > 0 }
+        ?: unlockObj?.optLong("throughput_bps", 0) ?: 0
 
     val isUserland = obj.optBoolean("is_userland", false) || devName.startsWith("sstp")
     val isResidential = nodeObj?.optBoolean("is_residential", false) ?: false
@@ -156,5 +159,50 @@ internal fun parseDeepProbeJob(obj: JSONObject): NodeDeepProbeJob {
         total = obj.optInt("total", results.size),
         completed = obj.optInt("completed", 0),
         results = results
+    )
+}
+
+internal fun parseGroupDiagnostics(obj: JSONObject?): GroupDiagnostics? {
+    if (obj == null) return null
+    return GroupDiagnostics(
+        totalPool = obj.optInt("total_pool", 0),
+        afterBlacklist = obj.optInt("after_blacklist", 0),
+        afterCountry = obj.optInt("after_country", 0),
+        afterIpType = obj.optInt("after_ip_type", 0),
+        afterUnlock = obj.optInt("after_unlock", 0),
+        afterBusy = obj.optInt("after_busy", 0),
+        attempted = obj.optInt("attempted", 0),
+        dialFailed = obj.optInt("dial_failed", 0),
+        bottleneck = obj.optString("bottleneck", "")
+    )
+}
+
+internal fun parseDynamicGroupCard(obj: JSONObject, index: Int, isEn: Boolean): DynamicGroupCard {
+    val tidsArr = obj.optJSONArray("active_tunnel_ids")
+    val activeTids = mutableListOf<String>()
+    if (tidsArr != null) {
+        for (j in 0 until tidsArr.length()) {
+            val tid = tidsArr.optString(j)
+            if (tid.isNotEmpty()) activeTids.add(tid)
+        }
+    }
+    return DynamicGroupCard(
+        id = obj.optString("id", "dg-$index"),
+        name = obj.optString("name", if (isEn) "Adaptive Group" else "自适应组"),
+        enabled = obj.optBoolean("enabled", true),
+        isSystem = obj.optBoolean("is_system", false),
+        country = obj.optString("country", ""),
+        ipType = obj.optString("ip_type", "all"),
+        purityLevel = obj.optString("purity_level", "any"),
+        connectMode = obj.optString("connect_mode", "any"),
+        unlockFilter = obj.optString("unlock_filter", "none"),
+        sortBy = obj.optString("sort_by", "latency"),
+        targetCount = obj.optInt("target_count", 3),
+        intervalMinutes = obj.optInt("interval_minutes", 15),
+        activeTunnelIds = activeTids,
+        fallbackPolicy = obj.optString("fallback_policy", "none"),
+        inFallback = obj.optBoolean("in_fallback", false),
+        fallbackReason = obj.optString("fallback_reason", ""),
+        diagnostics = parseGroupDiagnostics(obj.optJSONObject("diagnostics"))
     )
 }

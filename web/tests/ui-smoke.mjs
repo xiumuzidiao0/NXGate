@@ -270,7 +270,18 @@ async function mockAPI(route) {
         target_count: 3,
         interval_minutes: 15,
         active_tunnel_ids: ["t-1"],
-        status_text: "正常"
+        status_text: "部分就绪 (在网出口: 1/3)",
+        diagnostics: {
+          total_pool: 120,
+          after_blacklist: 95,
+          after_country: 18,
+          after_ip_type: 9,
+          after_unlock: 2,
+          after_busy: 1,
+          attempted: 2,
+          dial_failed: 1,
+          bottleneck: "dial_failed"
+        }
       }
     ];
   } else if (path.endsWith("/api/settings")) {

@@ -47,22 +47,37 @@ func (m *DynamicGroupManager) EvaluateGroup(ctx context.Context, g *DynamicGroup
 	isFavoritesGroup := targetCountry == "FAVORITES"
 
 	var matched []*nodes.Node
+	var diag GroupDiagnostics
 	if len(allCandidates) > 0 {
-		matched = m.filterCandidatesForGroup(allCandidates, g.Country, g.IPType, g.PurityLevel, g.UnlockFilter)
+		matched, diag = m.filterCandidatesWithFunnel(allCandidates, g.Country, g.IPType, g.PurityLevel, g.UnlockFilter)
+	} else {
+		diag = GroupDiagnostics{EvaluatedAt: time.Now(), Bottleneck: "pool_empty"}
 	}
 	// If the active hot pool has no matching nodes for an explicit country/favorites target,
 	// expand search to non-blacklisted cold-storage nodes before falling back.
 	if len(matched) == 0 && targetCountry != "" && targetCountry != "ALL" {
 		storedNodes := m.nodePool.GetAllNodes()
 		if len(storedNodes) > 0 {
-			matched = m.filterCandidatesForGroup(storedNodes, g.Country, g.IPType, g.PurityLevel, g.UnlockFilter)
-			if len(matched) > 0 {
+			coldMatched, coldDiag := m.filterCandidatesWithFunnel(storedNodes, g.Country, g.IPType, g.PurityLevel, g.UnlockFilter)
+			if len(coldMatched) > 0 || len(allCandidates) == 0 {
+				matched = coldMatched
+				diag = coldDiag
 				allCandidates = storedNodes
-				stats.LogInfo("DynamicGroup", "[%s] 活跃池无 [%s] 匹配节点，已从全量冷库补充 %d 个候选", g.Name, targetCountry, len(matched))
+				if len(coldMatched) > 0 {
+					stats.LogInfo("DynamicGroup", "[%s] 活跃池无 [%s] 匹配节点，已从全量冷库补充 %d 个候选", g.Name, targetCountry, len(matched))
+				}
 			}
 		}
 	}
 	if len(allCandidates) == 0 {
+		m.mu.Lock()
+		if stored, ok := m.groups[g.ID]; ok && stored == original {
+			stored.LastEvaluatedAt = diag.EvaluatedAt
+			stored.StatusText = "节点池为空，等待拉取候选节点"
+			stored.Diagnostics = cloneGroupDiagnostics(&diag)
+			_ = m.saveLocked()
+		}
+		m.mu.Unlock()
 		return
 	}
 
@@ -132,8 +147,14 @@ func (m *DynamicGroupManager) EvaluateGroup(ctx context.Context, g *DynamicGroup
 		} else {
 			g.StatusText = "无匹配候选节点"
 		}
+		diag.EvaluatedAt = time.Now()
+		g.LastEvaluatedAt = diag.EvaluatedAt
+		g.Diagnostics = cloneGroupDiagnostics(&diag)
 		if stored, ok := m.groups[g.ID]; ok && stored == original {
 			stored.StatusText = g.StatusText
+			stored.LastEvaluatedAt = g.LastEvaluatedAt
+			stored.Diagnostics = cloneGroupDiagnostics(&diag)
+			_ = m.saveLocked()
 		}
 		m.mu.Unlock()
 		return
@@ -208,12 +229,14 @@ func (m *DynamicGroupManager) EvaluateGroup(ctx context.Context, g *DynamicGroup
 
 	// 4. Special handling for System Primary Gateway Group (tun0)
 	if g.IsSystem || g.ID == SystemPrimaryGroupID {
-		m.evaluatePrimarySystemGroup(ctx, g, matched)
+		diag.AfterBusy = len(matched)
+		m.evaluatePrimarySystemGroup(ctx, g, matched, &diag)
 		m.mu.Lock()
 		if stored := m.groups[g.ID]; stored == original {
 			stored.ActiveTunnelIDs = append([]string(nil), g.ActiveTunnelIDs...)
 			stored.LastEvaluatedAt = g.LastEvaluatedAt
 			stored.StatusText = g.StatusText
+			stored.Diagnostics = cloneGroupDiagnostics(g.Diagnostics)
 			_ = m.saveLocked()
 		}
 		m.mu.Unlock()
@@ -299,9 +322,25 @@ func (m *DynamicGroupManager) EvaluateGroup(ctx context.Context, g *DynamicGroup
 		}
 	}()
 	// 7. Replenish / backfill any missing slots from the sorted matched list
+	availForBackfill := 0
+	for _, n := range matched {
+		if usedNodeIDs[n.ID] || usedNodeIDs[n.IP] {
+			continue
+		}
+		if m.nodePool.Blacklist().IsNodeBlocked(n.ID, n.IP) {
+			continue
+		}
+		if n.LatencyMs < 0 {
+			continue
+		}
+		availForBackfill++
+	}
+	diag.AfterBusy = len(chosenTunnelIDs) + availForBackfill
+
 	needed := targetN - len(chosenTunnelIDs)
+	attemptCount := 0
+	dialFailed := 0
 	if needed > 0 {
-		attemptCount := 0
 		for _, n := range matched {
 			if ctx.Err() != nil {
 				return
@@ -337,6 +376,7 @@ func (m *DynamicGroupManager) EvaluateGroup(ctx context.Context, g *DynamicGroup
 				newTun, err = m.pool.StartTunnel(n)
 			}
 			if err != nil || newTun == nil {
+				dialFailed++
 				stats.LogWarn("DynamicGroup", "[%s] 启动候选节点 %s 失败: %v，尝试下一个候选", g.Name, n.ID, err)
 				if err != nil && !strings.Contains(err.Error(), "并发隧道已达上限") && !strings.Contains(err.Error(), "并发出口已达上限") {
 					m.nodePool.Blacklist().Mark(n, fmt.Sprintf("启动失败: %v", err), 600*time.Second)
@@ -386,6 +426,7 @@ func (m *DynamicGroupManager) EvaluateGroup(ctx context.Context, g *DynamicGroup
 						probeCancel()
 						newTun.SetUnlock(unlockRes)
 						if !unlockRes.MatchFilter(g.UnlockFilter) {
+							dialFailed++
 							stats.LogWarn("DynamicGroup", "[%s] 候选节点 %s (%s) 连通但实测未通过解锁要求 (%s: GPT=%s, Claude=%s, Gemini=%s)，释放换线...",
 								g.Name, n.ID, newTun.DevName, g.UnlockFilter, unlockRes.OpenAI, unlockRes.Claude, unlockRes.Gemini)
 							_ = m.pool.StopTunnel(newTun.ID)
@@ -400,11 +441,13 @@ func (m *DynamicGroupManager) EvaluateGroup(ctx context.Context, g *DynamicGroup
 					}
 					needed--
 				} else {
+					dialFailed++
 					stats.LogWarn("DynamicGroup", "[%s] 候选节点 %s 握手成功但无法出网 (被对端阻断)，释放重试...", g.Name, n.ID)
 					_ = m.pool.StopTunnel(newTun.ID)
 					m.nodePool.Blacklist().MarkManual(n.ID, n.IP, n.CountryShort, "握手成功但无法出网", 10*time.Minute)
 				}
 			} else {
+				dialFailed++
 				st := newTun.GetStatus()
 				stats.LogWarn("DynamicGroup", "[%s] 候选节点 %s 握手超时或失败 (状态: %s)，释放该隧道并递补下一个候选...", g.Name, n.ID, st)
 				_ = m.pool.StopTunnel(newTun.ID)
@@ -413,6 +456,26 @@ func (m *DynamicGroupManager) EvaluateGroup(ctx context.Context, g *DynamicGroup
 				}
 			}
 		}
+	}
+
+	diag.Attempted = attemptCount
+	diag.DialFailed = dialFailed
+	diag.EvaluatedAt = time.Now()
+	switch {
+	case len(chosenTunnelIDs) >= targetN:
+		if g.InFallback {
+			diag.Bottleneck = "fallback_active"
+		} else {
+			diag.Bottleneck = "healthy"
+		}
+	case dialFailed > 0:
+		diag.Bottleneck = "dial_failed"
+	case availForBackfill == 0:
+		diag.Bottleneck = "all_in_use"
+	case g.InFallback:
+		diag.Bottleneck = "fallback_active"
+	default:
+		diag.Bottleneck = "dial_failed"
 	}
 
 	if ctx.Err() != nil {
@@ -435,9 +498,10 @@ func (m *DynamicGroupManager) EvaluateGroup(ctx context.Context, g *DynamicGroup
 	m.mu.Lock()
 	if stored, ok := m.groups[g.ID]; ok && stored == original {
 		stored.ActiveTunnelIDs = chosenTunnelIDs
-		stored.LastEvaluatedAt = time.Now()
+		stored.LastEvaluatedAt = diag.EvaluatedAt
 		stored.InFallback = g.InFallback
 		stored.FallbackReason = g.FallbackReason
+		stored.Diagnostics = cloneGroupDiagnostics(&diag)
 		if len(chosenTunnelIDs) >= stored.TargetCount {
 			if stored.InFallback {
 				stored.StatusText = fmt.Sprintf("降级运行中 (在网出口: %d/%d - %s)", len(chosenTunnelIDs), stored.TargetCount, stored.FallbackReason)
@@ -454,6 +518,7 @@ func (m *DynamicGroupManager) EvaluateGroup(ctx context.Context, g *DynamicGroup
 		g.ActiveTunnelIDs = stored.ActiveTunnelIDs
 		g.LastEvaluatedAt = stored.LastEvaluatedAt
 		g.StatusText = stored.StatusText
+		g.Diagnostics = stored.Diagnostics
 	}
 	m.saveLocked()
 	m.mu.Unlock()
@@ -741,9 +806,18 @@ func (m *DynamicGroupManager) syncPrimaryActiveTunnelID(gid string) {
 	}
 }
 
-func (m *DynamicGroupManager) evaluatePrimarySystemGroup(ctx context.Context, g *DynamicGroup, matched []*nodes.Node) {
+func (m *DynamicGroupManager) evaluatePrimarySystemGroup(ctx context.Context, g *DynamicGroup, matched []*nodes.Node, diag *GroupDiagnostics) {
+	if diag == nil {
+		diag = &GroupDiagnostics{EvaluatedAt: time.Now(), AfterBusy: len(matched)}
+	}
+	setPrimaryDiag := func(bottleneck string) {
+		diag.EvaluatedAt = time.Now()
+		diag.Bottleneck = bottleneck
+		g.Diagnostics = cloneGroupDiagnostics(diag)
+	}
 	if len(matched) == 0 {
 		m.mu.Lock()
+		setPrimaryDiag("no_country_match")
 		g.StatusText = "无匹配主节点候选"
 		m.saveLocked()
 		m.mu.Unlock()
@@ -822,7 +896,8 @@ func (m *DynamicGroupManager) evaluatePrimarySystemGroup(ctx context.Context, g 
 		(currentActiveNode.ID == best.ID || currentActiveNode.IP == best.IP) &&
 		m.primaryConnector.GetStatus() == primaryStatusConnecting {
 		m.mu.Lock()
-		g.LastEvaluatedAt = time.Now()
+		setPrimaryDiag("connecting")
+		g.LastEvaluatedAt = diag.EvaluatedAt
 		g.StatusText = fmt.Sprintf("主网关建立中: %s (%s, %s)", best.IP, best.CountryShort, modeTag)
 		m.saveLocked()
 		m.mu.Unlock()
@@ -837,7 +912,12 @@ func (m *DynamicGroupManager) evaluatePrimarySystemGroup(ctx context.Context, g 
 		} else if isUserland {
 			g.ActiveTunnelIDs = []string{PrimaryUserlandTunnelID}
 		}
-		g.LastEvaluatedAt = time.Now()
+		if g.InFallback {
+			setPrimaryDiag("fallback_active")
+		} else {
+			setPrimaryDiag("healthy")
+		}
+		g.LastEvaluatedAt = diag.EvaluatedAt
 		g.StatusText = fmt.Sprintf("主网关固定连接: %s (%s, %s)", currentActiveNode.IP, currentActiveNode.CountryShort, modeTag)
 		m.saveLocked()
 		m.mu.Unlock()
@@ -852,7 +932,12 @@ func (m *DynamicGroupManager) evaluatePrimarySystemGroup(ctx context.Context, g 
 		} else if isUserland {
 			g.ActiveTunnelIDs = []string{PrimaryUserlandTunnelID}
 		}
-		g.LastEvaluatedAt = time.Now()
+		if g.InFallback {
+			setPrimaryDiag("fallback_active")
+		} else {
+			setPrimaryDiag("healthy")
+		}
+		g.LastEvaluatedAt = diag.EvaluatedAt
 		g.StatusText = fmt.Sprintf("主网关正常运行: %s (%s, %s)", currentActiveNode.IP, currentActiveNode.CountryShort, modeTag)
 		m.saveLocked()
 		m.mu.Unlock()
@@ -864,7 +949,12 @@ func (m *DynamicGroupManager) evaluatePrimarySystemGroup(ctx context.Context, g 
 		if primaryTun != nil && !primaryTun.ConnectedAt.IsZero() && time.Since(primaryTun.ConnectedAt) < 60*time.Second && primaryTun.Node != nil {
 			m.mu.Lock()
 			g.ActiveTunnelIDs = []string{primaryTun.ID}
-			g.LastEvaluatedAt = time.Now()
+			if g.InFallback {
+				setPrimaryDiag("fallback_active")
+			} else {
+				setPrimaryDiag("healthy")
+			}
+			g.LastEvaluatedAt = diag.EvaluatedAt
 			g.StatusText = fmt.Sprintf("主网关刚建立: %s (%s, %s)", primaryTun.Node.IP, primaryTun.Node.CountryShort, modeTag)
 			m.saveLocked()
 			m.mu.Unlock()
@@ -874,7 +964,12 @@ func (m *DynamicGroupManager) evaluatePrimarySystemGroup(ctx context.Context, g 
 			if !cAt.IsZero() && time.Since(cAt) < 60*time.Second {
 				m.mu.Lock()
 				g.ActiveTunnelIDs = []string{PrimaryUserlandTunnelID}
-				g.LastEvaluatedAt = time.Now()
+				if g.InFallback {
+					setPrimaryDiag("fallback_active")
+				} else {
+					setPrimaryDiag("healthy")
+				}
+				g.LastEvaluatedAt = diag.EvaluatedAt
 				g.StatusText = fmt.Sprintf("主网关正常运行: %s (%s, 免TUN)", currentActiveNode.IP, currentActiveNode.CountryShort)
 				m.saveLocked()
 				m.mu.Unlock()
@@ -887,6 +982,7 @@ func (m *DynamicGroupManager) evaluatePrimarySystemGroup(ctx context.Context, g 
 		return
 	}
 	// Trigger primary connection to the best node
+	diag.Attempted = 1
 	if m.primaryConnector != nil {
 		targetMode := "kernel"
 		if isUserland {
@@ -896,28 +992,38 @@ func (m *DynamicGroupManager) evaluatePrimarySystemGroup(ctx context.Context, g 
 			g.Name, best.ID, best.CountryShort, targetMode)
 		err := m.primaryConnector.ConnectWithMode(best, targetMode)
 		m.mu.Lock()
-		g.LastEvaluatedAt = time.Now()
 		if err != nil {
+			diag.DialFailed = 1
+			setPrimaryDiag("dial_failed")
 			g.StatusText = fmt.Sprintf("主网关连接失败: %v", err)
 		} else {
+			setPrimaryDiag("connecting")
 			if targetMode == "userland" {
 				g.StatusText = fmt.Sprintf("主网关建立中: %s (%s, 免TUN)", best.IP, best.CountryShort)
 			} else {
 				g.StatusText = fmt.Sprintf("主网关正在建立: %s (%s, tun0)", best.IP, best.CountryShort)
 			}
 		}
+		g.LastEvaluatedAt = diag.EvaluatedAt
 		m.saveLocked()
 		m.mu.Unlock()
 	} else {
 		newTun, err := m.pool.StartPrimaryTunnel(best)
 		m.mu.Lock()
-		g.LastEvaluatedAt = time.Now()
 		if err == nil && newTun != nil {
 			g.ActiveTunnelIDs = []string{newTun.ID}
+			if g.InFallback {
+				setPrimaryDiag("fallback_active")
+			} else {
+				setPrimaryDiag("healthy")
+			}
 			g.StatusText = fmt.Sprintf("主网关运行中: %s (%s, tun0)", best.IP, best.CountryShort)
 		} else {
+			diag.DialFailed = 1
+			setPrimaryDiag("dial_failed")
 			g.StatusText = fmt.Sprintf("主网关连接失败: %v", err)
 		}
+		g.LastEvaluatedAt = diag.EvaluatedAt
 		m.saveLocked()
 		m.mu.Unlock()
 	}

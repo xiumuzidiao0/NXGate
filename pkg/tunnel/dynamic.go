@@ -24,25 +24,49 @@ const SystemPrimaryGroupID = "system-primary"
 // without an import cycle.
 const primaryStatusConnecting = "connecting"
 
+// GroupDiagnostics summarizes per-stage candidate funnel counts and the primary
+// bottleneck observed during the most recent group evaluation.
+type GroupDiagnostics struct {
+	EvaluatedAt    time.Time `json:"evaluated_at,omitempty"`
+	TotalPool      int       `json:"total_pool"`
+	AfterBlacklist int       `json:"after_blacklist"`
+	AfterCountry   int       `json:"after_country"`
+	AfterIPType    int       `json:"after_ip_type"`
+	AfterUnlock    int       `json:"after_unlock"`
+	AfterBusy      int       `json:"after_busy"`
+	Attempted      int       `json:"attempted"`
+	DialFailed     int       `json:"dial_failed"`
+	Bottleneck     string    `json:"bottleneck"` // "healthy", "pool_empty", "all_blacklisted", "no_country_match", "no_ip_purity_match", "no_unlock_match", "all_in_use", "dial_failed", "fallback_active", "connecting"
+}
+
+func cloneGroupDiagnostics(d *GroupDiagnostics) *GroupDiagnostics {
+	if d == nil {
+		return nil
+	}
+	cp := *d
+	return &cp
+}
+
 type DynamicGroup struct {
-	ID              string    `json:"id"`                        // e.g. "dg-1" or "system-primary"
-	Name            string    `json:"name"`                      // e.g. "日本Top3住宅隧道组"
-	Enabled         bool      `json:"enabled"`                   // 是否启用自动自适应维护
-	IsSystem        bool      `json:"is_system"`                 // 是否为系统主出口专用组
-	ConnectMode     string    `json:"connect_mode,omitempty"`    // "tun" (内核虚拟网卡模式) or "zero_tun" (用户态免TUN模式)
-	Country         string    `json:"country"`                   // "JP", "US", or "" for 全部
-	IPType          string    `json:"ip_type"`                   // "residential", "hosting", "all"
-	PurityLevel     string    `json:"purity_level,omitempty"`    // "any" (不限), "pure_residential" (仅极度纯净住宅 IP, Risk <= 15), "clean" (纯净/低风险 IP, Risk <= 35), "datacenter" (仅高速机房)
-	UnlockFilter    string    `json:"unlock_filter"`             // "none" (不限), "ai" (OpenAI/Claude), "streaming" (Netflix/Google), "all" (全解锁)
-	SortBy          string    `json:"sort_by"`                   // "latency" (延迟优先), "speed" (带宽优先), "score" (评分优先)
-	TargetCount     int       `json:"target_count"`              // 维持并发隧道数 (主网关固定为 1, 其余组例如 3)
-	IntervalMinutes int       `json:"interval_minutes"`          // 重新评估与动态轮换周期 (分钟, 例如 15)
-	ActiveTunnelIDs []string  `json:"active_tunnel_ids"`         // 当前此组维护的隧道 ID 列表
-	LastEvaluatedAt time.Time `json:"last_evaluated_at"`         // 上次重新评估并轮换的时间
-	StatusText      string    `json:"status_text"`               // 状态摘要
-	FallbackPolicy  string    `json:"fallback_policy,omitempty"` // "none", "favorites", "auto_low_latency", "auto_speed", 或国家代码如 "JP"
-	InFallback      bool      `json:"in_fallback,omitempty"`     // 是否处于兜底级联降级运行状态
-	FallbackReason  string    `json:"fallback_reason,omitempty"` // 级联降级原因与说明
+	ID              string            `json:"id"`                        // e.g. "dg-1" or "system-primary"
+	Name            string            `json:"name"`                      // e.g. "日本Top3住宅隧道组"
+	Enabled         bool              `json:"enabled"`                   // 是否启用自动自适应维护
+	IsSystem        bool              `json:"is_system"`                 // 是否为系统主出口专用组
+	ConnectMode     string            `json:"connect_mode,omitempty"`    // "tun" (内核虚拟网卡模式) or "zero_tun" (用户态免TUN模式)
+	Country         string            `json:"country"`                   // "JP", "US", or "" for 全部
+	IPType          string            `json:"ip_type"`                   // "residential", "hosting", "all"
+	PurityLevel     string            `json:"purity_level,omitempty"`    // "any" (不限), "pure_residential" (仅极度纯净住宅 IP, Risk <= 15), "clean" (纯净/低风险 IP, Risk <= 35), "datacenter" (仅高速机房)
+	UnlockFilter    string            `json:"unlock_filter"`             // "none" (不限), "ai" (OpenAI/Claude), "streaming" (Netflix/Google), "all" (全解锁)
+	SortBy          string            `json:"sort_by"`                   // "latency" (延迟优先), "speed" (带宽优先), "score" (评分优先)
+	TargetCount     int               `json:"target_count"`              // 维持并发隧道数 (主网关固定为 1, 其余组例如 3)
+	IntervalMinutes int               `json:"interval_minutes"`          // 重新评估与动态轮换周期 (分钟, 例如 15)
+	ActiveTunnelIDs []string          `json:"active_tunnel_ids"`         // 当前此组维护的隧道 ID 列表
+	LastEvaluatedAt time.Time         `json:"last_evaluated_at"`         // 上次重新评估并轮换的时间
+	StatusText      string            `json:"status_text"`               // 状态摘要
+	FallbackPolicy  string            `json:"fallback_policy,omitempty"` // "none", "favorites", "auto_low_latency", "auto_speed", 或国家代码如 "JP"
+	InFallback      bool              `json:"in_fallback,omitempty"`     // 是否处于兜底级联降级运行状态
+	FallbackReason  string            `json:"fallback_reason,omitempty"` // 级联降级原因与说明
+	Diagnostics     *GroupDiagnostics `json:"diagnostics,omitempty"`     // 最近一次评估的候选节点筛选漏斗诊断
 }
 
 type PrimaryConnector interface {
@@ -172,6 +196,7 @@ func (m *DynamicGroupManager) load() {
 				// Reset runtime session state on startup: no tunnels exist yet at boot
 				g.ActiveTunnelIDs = nil
 				g.LastEvaluatedAt = time.Time{}
+				g.Diagnostics = nil
 				m.groups[g.ID] = g
 			}
 		}
@@ -212,9 +237,10 @@ func (m *DynamicGroupManager) ListGroups() []*DynamicGroup {
 	var list []*DynamicGroup
 	for _, g := range m.groups {
 		cp := *g
-		// Clone active IDs slice
+		// Clone active IDs slice and diagnostics snapshot
 		cp.ActiveTunnelIDs = make([]string, len(g.ActiveTunnelIDs))
 		copy(cp.ActiveTunnelIDs, g.ActiveTunnelIDs)
+		cp.Diagnostics = cloneGroupDiagnostics(g.Diagnostics)
 		m.populateSystemPrimaryView(&cp)
 		list = append(list, &cp)
 	}
@@ -236,6 +262,7 @@ func (m *DynamicGroupManager) GetGroup(id string) *DynamicGroup {
 	}
 	cp := *g
 	cp.ActiveTunnelIDs = append([]string(nil), g.ActiveTunnelIDs...)
+	cp.Diagnostics = cloneGroupDiagnostics(g.Diagnostics)
 	m.populateSystemPrimaryView(&cp)
 	return &cp
 }
@@ -292,6 +319,7 @@ func (m *DynamicGroupManager) SaveGroup(g *DynamicGroup) error {
 	previous, existed := m.groups[g.ID]
 	snapshot := *g
 	snapshot.ActiveTunnelIDs = append([]string(nil), g.ActiveTunnelIDs...)
+	snapshot.Diagnostics = cloneGroupDiagnostics(g.Diagnostics)
 	m.groups[g.ID] = &snapshot
 	if err := m.saveLocked(); err != nil {
 		if existed {
@@ -425,21 +453,36 @@ func (m *DynamicGroupManager) GetTunnelsForGroups(groupIDs []string) []*Tunnel {
 
 // filterCandidatesForGroup evaluates and filters candidates matching specific country, IP type, purity level and unlock filter
 func (m *DynamicGroupManager) filterCandidatesForGroup(allCandidates []*nodes.Node, country, ipType, purityLevel, unlockFilter string) []*nodes.Node {
+	matched, _ := m.filterCandidatesWithFunnel(allCandidates, country, ipType, purityLevel, unlockFilter)
+	return matched
+}
+
+// filterCandidatesWithFunnel evaluates candidates and returns both the matched subset and
+// per-stage funnel diagnostics explaining where candidates were filtered out.
+func (m *DynamicGroupManager) filterCandidatesWithFunnel(allCandidates []*nodes.Node, country, ipType, purityLevel, unlockFilter string) ([]*nodes.Node, GroupDiagnostics) {
+	diag := GroupDiagnostics{
+		EvaluatedAt: time.Now(),
+		TotalPool:   len(allCandidates),
+	}
 	var matched []*nodes.Node
 	targetCountry := strings.ToUpper(strings.TrimSpace(country))
 	isFavoritesGroup := targetCountry == "FAVORITES"
 
 	for _, n := range allCandidates {
-		if m.nodePool.Blacklist().IsNodeBlocked(n.ID, n.IP) {
+		if m.nodePool != nil && m.nodePool.Blacklist().IsNodeBlocked(n.ID, n.IP) {
 			continue
 		}
+		diag.AfterBlacklist++
+
 		if isFavoritesGroup {
-			if m.nodePool.Favorites() == nil || !m.nodePool.Favorites().IsFavorite(n.ID) {
+			if m.nodePool == nil || m.nodePool.Favorites() == nil || !m.nodePool.Favorites().IsFavorite(n.ID) {
 				continue
 			}
 		} else if targetCountry != "" && targetCountry != "ALL" && n.CountryShort != targetCountry {
 			continue
 		}
+		diag.AfterCountry++
+
 		if ipType != "" && ipType != "all" {
 			if n.IPType != ipType {
 				continue
@@ -464,16 +507,34 @@ func (m *DynamicGroupManager) filterCandidatesForGroup(allCandidates []*nodes.No
 				}
 			}
 		}
+		diag.AfterIPType++
+
 		if unlockFilter != "" && unlockFilter != "none" {
 			unlock := n.Unlock
-			if unlock == nil && m.pool.UnlockDetector() != nil {
+			if unlock == nil && m.pool != nil && m.pool.UnlockDetector() != nil {
 				unlock = m.pool.UnlockDetector().EvaluateNodeUnlock(n)
 			}
 			if !unlock.MatchFilter(unlockFilter) {
 				continue
 			}
 		}
+		diag.AfterUnlock++
 		matched = append(matched, n)
 	}
-	return matched
+
+	switch {
+	case diag.TotalPool == 0:
+		diag.Bottleneck = "pool_empty"
+	case diag.AfterBlacklist == 0:
+		diag.Bottleneck = "all_blacklisted"
+	case diag.AfterCountry == 0:
+		diag.Bottleneck = "no_country_match"
+	case diag.AfterIPType == 0:
+		diag.Bottleneck = "no_ip_purity_match"
+	case diag.AfterUnlock == 0:
+		diag.Bottleneck = "no_unlock_match"
+	default:
+		diag.Bottleneck = "healthy"
+	}
+	return matched, diag
 }

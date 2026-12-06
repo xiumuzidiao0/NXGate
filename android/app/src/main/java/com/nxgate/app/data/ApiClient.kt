@@ -387,36 +387,9 @@ class ApiClient {
                 if (!resp.isSuccessful) return@withContext Result.failure(Exception("HTTP ${resp.code}: ${resp.message}"))
                 val arr = JSONArray(resp.body?.string() ?: "[]")
                 val list = mutableListOf<DynamicGroupCard>()
+                val isEn = isAppEnglish()
                 for (i in 0 until arr.length()) {
-                    val obj = arr.getJSONObject(i)
-                    val tidsArr = obj.optJSONArray("active_tunnel_ids")
-                    val activeTids = mutableListOf<String>()
-                    if (tidsArr != null) {
-                        for (j in 0 until tidsArr.length()) {
-                            val tid = tidsArr.optString(j)
-                            if (tid.isNotEmpty()) activeTids.add(tid)
-                        }
-                    }
-                    list.add(
-                        DynamicGroupCard(
-                            id = obj.optString("id", "dg-$i"),
-                            name = obj.optString("name", if (isAppEnglish()) "Adaptive Group" else "自适应组"),
-                            enabled = obj.optBoolean("enabled", true),
-                            isSystem = obj.optBoolean("is_system", false),
-                            country = obj.optString("country", "JP"),
-                            ipType = obj.optString("ip_type", "residential"),
-                            purityLevel = obj.optString("purity_level", "any"),
-                            connectMode = obj.optString("connect_mode", "any"),
-                            unlockFilter = obj.optString("unlock_filter", "ai"),
-                            sortBy = obj.optString("sort_by", "latency"),
-                            targetCount = obj.optInt("target_count", 3),
-                            intervalMinutes = obj.optInt("interval_minutes", 15),
-                            activeTunnelIds = activeTids,
-                            fallbackPolicy = obj.optString("fallback_policy", "none"),
-                            inFallback = obj.optBoolean("in_fallback", false),
-                            fallbackReason = obj.optString("fallback_reason", "")
-                        )
-                    )
+                    list.add(parseDynamicGroupCard(arr.getJSONObject(i), i, isEn))
                 }
                 Result.success(list)
             }

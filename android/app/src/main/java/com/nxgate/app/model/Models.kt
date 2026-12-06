@@ -272,6 +272,18 @@ data class PortRuleItem(
         get() = "策略：$policyDisplay；鉴权：$authDisplay；$bindingDisplay"
 }
 
+data class GroupDiagnostics(
+    val totalPool: Int = 0,
+    val afterBlacklist: Int = 0,
+    val afterCountry: Int = 0,
+    val afterIpType: Int = 0,
+    val afterUnlock: Int = 0,
+    val afterBusy: Int = 0,
+    val attempted: Int = 0,
+    val dialFailed: Int = 0,
+    val bottleneck: String = ""
+)
+
 data class DynamicGroupCard(
     val id: String,
     val name: String,
@@ -288,7 +300,8 @@ data class DynamicGroupCard(
     val activeTunnelIds: List<String> = emptyList(),
     val fallbackPolicy: String = "none",
     val inFallback: Boolean = false,
-    val fallbackReason: String = ""
+    val fallbackReason: String = "",
+    val diagnostics: GroupDiagnostics? = null
 ) {
     val title: String
         get() = name

@@ -613,8 +613,141 @@ func TestEvictTunnelIDsAndBlockedPrimaryGuard(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	mgr.evaluatePrimarySystemGroup(ctx, sysGroup, []*nodes.Node{cleanNode})
+	mgr.evaluatePrimarySystemGroup(ctx, sysGroup, []*nodes.Node{cleanNode}, nil)
 	if mockPrimary.connectCalls != 1 || mockPrimary.connectedNode == nil || mockPrimary.connectedNode.ID != "n-good" {
 		t.Fatalf("expected fixed system-primary to switch from blacklisted node to n-good, calls=%d node=%+v", mockPrimary.connectCalls, mockPrimary.connectedNode)
+	}
+	if sysGroup.Diagnostics == nil || sysGroup.Diagnostics.Bottleneck != "connecting" || sysGroup.Diagnostics.Attempted != 1 {
+		t.Fatalf("expected primary diagnostics connecting/attempted=1, got %+v", sysGroup.Diagnostics)
+	}
+}
+
+func TestDynamicGroupDiagnosticsFunnel(t *testing.T) {
+	cfg := &config.Config{DataDir: t.TempDir()}
+	np := nodes.NewNodePool(cfg)
+	tp := NewPool(cfg, np)
+	mgr := NewDynamicGroupManager(cfg, tp, np)
+
+	// 1. Empty pool -> pool_empty
+	emptyGroup := &DynamicGroup{
+		ID:          "dg-empty",
+		Name:        "Empty Pool Test",
+		Enabled:     true,
+		Country:     "JP",
+		TargetCount: 1,
+	}
+	if err := mgr.SaveGroup(emptyGroup); err != nil {
+		t.Fatalf("save emptyGroup: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	mgr.EvaluateGroup(ctx, emptyGroup)
+	gotEmpty := mgr.GetGroup("dg-empty")
+	if gotEmpty == nil || gotEmpty.Diagnostics == nil || gotEmpty.Diagnostics.Bottleneck != "pool_empty" {
+		t.Fatalf("expected pool_empty diagnostics, got %+v", gotEmpty)
+	}
+
+	// 2. Populate nodes across JP/US with different IP types & unlocks
+	jpResNoAI := &nodes.Node{
+		ID:            "n-jp-res",
+		IP:            "198.51.100.11",
+		Port:          443,
+		Proto:         "udp",
+		CountryShort:  "JP",
+		IPType:        "residential",
+		IsResidential: true,
+		RiskScore:     10,
+		RiskLevel:     nodes.RiskLevelPure,
+		Unlock: &nodes.UnlockResult{
+			IsProbed: true,
+			OpenAI:   nodes.StatusBlocked,
+			Claude:   nodes.StatusBlocked,
+			Gemini:   nodes.StatusBlocked,
+		},
+	}
+	usHostAI := &nodes.Node{
+		ID:           "n-us-host",
+		IP:           "198.51.100.22",
+		Port:         443,
+		Proto:        "udp",
+		CountryShort: "US",
+		IPType:       "hosting",
+		IsHosting:    true,
+		RiskScore:    60,
+		RiskLevel:    nodes.RiskLevelHigh,
+		Unlock: &nodes.UnlockResult{
+			IsProbed: true,
+			OpenAI:   nodes.StatusUnlocked,
+			Claude:   nodes.StatusUnlocked,
+			Gemini:   nodes.StatusUnlocked,
+		},
+	}
+	np.SetCandidatesForTest([]*nodes.Node{jpResNoAI, usHostAI})
+
+	// 2a. Country mismatch (DE) -> no_country_match
+	_, diagCountry := mgr.filterCandidatesWithFunnel([]*nodes.Node{jpResNoAI, usHostAI}, "DE", "all", "any", "none")
+	if diagCountry.TotalPool != 2 || diagCountry.AfterBlacklist != 2 || diagCountry.AfterCountry != 0 || diagCountry.Bottleneck != "no_country_match" {
+		t.Fatalf("unexpected country funnel: %+v", diagCountry)
+	}
+
+	// 2b. Purity mismatch (US + pure_residential) -> no_ip_purity_match
+	_, diagPurity := mgr.filterCandidatesWithFunnel([]*nodes.Node{jpResNoAI, usHostAI}, "US", "all", "pure_residential", "none")
+	if diagPurity.AfterCountry != 1 || diagPurity.AfterIPType != 0 || diagPurity.Bottleneck != "no_ip_purity_match" {
+		t.Fatalf("unexpected purity funnel: %+v", diagPurity)
+	}
+
+	// 2c. Unlock mismatch (JP + ai) -> EvaluateGroup persists diagnostics
+	unlockGroup := &DynamicGroup{
+		ID:           "dg-jp-ai",
+		Name:         "JP AI",
+		Enabled:      true,
+		Country:      "JP",
+		IPType:       "residential",
+		PurityLevel:  "pure_residential",
+		UnlockFilter: "ai",
+		TargetCount:  2,
+	}
+	if err := mgr.SaveGroup(unlockGroup); err != nil {
+		t.Fatalf("save unlockGroup: %v", err)
+	}
+	mgr.EvaluateGroup(ctx, unlockGroup)
+	gotUnlock := mgr.GetGroup("dg-jp-ai")
+	if gotUnlock == nil || gotUnlock.Diagnostics == nil {
+		t.Fatalf("expected diagnostics on dg-jp-ai, got %+v", gotUnlock)
+	}
+	if gotUnlock.Diagnostics.TotalPool != 2 || gotUnlock.Diagnostics.AfterCountry != 1 || gotUnlock.Diagnostics.AfterIPType != 1 || gotUnlock.Diagnostics.AfterUnlock != 0 || gotUnlock.Diagnostics.Bottleneck != "no_unlock_match" {
+		t.Fatalf("unexpected unlock funnel diagnostics: %+v", gotUnlock.Diagnostics)
+	}
+
+	// Mutating returned snapshot diagnostics must not corrupt stored state.
+	gotUnlock.Diagnostics.Bottleneck = "mutated"
+	if mgr.GetGroup("dg-jp-ai").Diagnostics.Bottleneck != "no_unlock_match" {
+		t.Fatal("expected GetGroup to deep-copy Diagnostics")
+	}
+
+	// 2d. All matching candidates occupied by primary -> all_in_use
+	busyGroup := &DynamicGroup{
+		ID:          "dg-busy",
+		Name:        "JP Busy",
+		Enabled:     true,
+		Country:     "JP",
+		TargetCount: 1,
+	}
+	if err := mgr.SaveGroup(busyGroup); err != nil {
+		t.Fatalf("save busyGroup: %v", err)
+	}
+	mgr.SetPrimaryConnector(&mockPrimaryConnector{connectedNode: jpResNoAI, status: "connected"})
+	mgr.EvaluateGroup(ctx, busyGroup)
+	gotBusy := mgr.GetGroup("dg-busy")
+	if gotBusy == nil || gotBusy.Diagnostics == nil || gotBusy.Diagnostics.AfterUnlock != 1 || gotBusy.Diagnostics.AfterBusy != 0 || gotBusy.Diagnostics.Bottleneck != "all_in_use" {
+		t.Fatalf("expected all_in_use diagnostics, got %+v", gotBusy)
+	}
+
+	// 2e. Blacklist everything -> all_blacklisted
+	np.Blacklist().MarkManual(jpResNoAI.ID, jpResNoAI.IP, jpResNoAI.CountryShort, "test", time.Hour)
+	np.Blacklist().MarkManual(usHostAI.ID, usHostAI.IP, usHostAI.CountryShort, "test", time.Hour)
+	_, diagBL := mgr.filterCandidatesWithFunnel([]*nodes.Node{jpResNoAI, usHostAI}, "ALL", "all", "any", "none")
+	if diagBL.AfterBlacklist != 0 || diagBL.Bottleneck != "all_blacklisted" {
+		t.Fatalf("expected all_blacklisted funnel, got %+v", diagBL)
 	}
 }

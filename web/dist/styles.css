@@ -3120,6 +3120,58 @@ button {
             }
         }
 
+        .group-diag-box {
+            margin-top: 10px;
+            padding: 8px 10px;
+            border-radius: 8px;
+            border: 1px dashed rgba(245, 158, 11, 0.45);
+            background: rgba(245, 158, 11, 0.08);
+            min-width: 0;
+            max-width: 100%;
+        }
+        .group-diag-title {
+            font-size: 12px;
+            font-weight: 600;
+            color: var(--text-strong, var(--text));
+            margin-bottom: 6px;
+            word-break: break-word;
+        }
+        .group-diag-funnel {
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 4px 6px;
+            min-width: 0;
+            max-width: 100%;
+        }
+        .group-diag-step {
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            padding: 2px 7px;
+            border-radius: 999px;
+            font-size: 11px;
+            background: var(--bg-card);
+            border: 1px solid var(--border);
+            color: var(--text-muted);
+            white-space: nowrap;
+        }
+        .group-diag-step strong {
+            color: var(--text-strong, var(--text));
+        }
+        .group-diag-step.is-zero {
+            border-color: rgba(239, 68, 68, 0.5);
+            background: rgba(239, 68, 68, 0.12);
+            color: #ef4444;
+        }
+        .group-diag-step.is-zero strong {
+            color: #ef4444;
+        }
+        .group-diag-arrow {
+            font-size: 11px;
+            color: var(--text-muted);
+        }
+
         @media (prefers-reduced-motion: reduce) {
             html {
                 scroll-behavior: auto;
