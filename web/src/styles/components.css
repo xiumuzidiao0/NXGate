@@ -938,8 +938,8 @@
 
         .form-group { margin-bottom: 16px; }
         .form-label { display: block; font-size: 12.5px; color: var(--text-muted); margin-bottom: 6px; font-weight: 500; }
-        .input-addon { display: flex; gap: 8px; }
-        .input-addon input { flex: 1; }
+        .input-addon { display: flex; flex-wrap: wrap; gap: 8px; }
+        .input-addon input { flex: 1 1 180px; min-width: 0; }
 
         /* Port Matrix Card */
         .port-card {

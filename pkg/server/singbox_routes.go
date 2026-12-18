@@ -221,10 +221,12 @@ func (s *Server) handleSingBoxOverview(w http.ResponseWriter, r *http.Request) {
 		resp.Protocols = pr
 	}
 
+	subHost, subSource := s.resolveSubHost(r)
+
 	// Get nodes
 	if nds, err := s.singboxClient.ListNodes(ctx); err == nil {
-		resp.Nodes = nds
-		resp.NodeCount = len(nds)
+		resp.Nodes = applySubHostToNodes(nds, subHost, subSource)
+		resp.NodeCount = len(resp.Nodes)
 	}
 
 	// Native subscription is served directly on WebUI port without shelling out to legacy sub scripts
@@ -233,6 +235,9 @@ func (s *Server) handleSingBoxOverview(w http.ResponseWriter, r *http.Request) {
 		Enabled:           true,
 		SubURL:            s.buildGenericSubURL(r),
 		ClashSubURL:       s.buildClashSubURL(r),
+		SubHost:           s.cfg.GetSubHost(),
+		EffectiveSubHost:  subHost,
+		SubHostSource:     subSource,
 		Token:             s.getSubscriptionToken(),
 		Port:              s.cfg.UIPort,
 		AgeEncryptEnabled: s.cfg.AgeEncryptEnabled,
@@ -524,20 +529,41 @@ func appendFilterParams(baseURL string, r *http.Request) string {
 
 func (s *Server) buildSubURL(r *http.Request, suffix string) string {
 	scheme := "http"
-	if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+	if r != nil && (r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")) {
 		scheme = "https"
 	}
-	host := strings.TrimSpace(strings.Split(r.Header.Get("X-Forwarded-Host"), ",")[0])
-	if host == "" {
-		host = r.Host
-	}
-	if host == "" || strings.HasPrefix(host, "0.0.0.0") || strings.HasPrefix(host, "[::]") {
-		uiHost := s.cfg.UIHost
+	reqHostHdr := requestHostHeader(r)
+	reqHostOnly := extractHostFromRequest(reqHostHdr)
+	reqPort := extractPortFromHostHeader(reqHostHdr)
+
+	resolvedHost, source := s.resolveSubHost(r)
+	host := reqHostHdr
+
+	switch {
+	case source == "custom" && resolvedHost != "":
+		formatted := singbox.FormatHostForURL(resolvedHost)
+		if reqPort != "" {
+			host = net.JoinHostPort(resolvedHost, reqPort)
+		} else {
+			host = formatted
+		}
+	case resolvedHost != "" && !singbox.IsNonPublicHost(resolvedHost) && singbox.IsNonPublicHost(reqHostOnly):
+		if reqPort != "" {
+			host = net.JoinHostPort(resolvedHost, reqPort)
+		} else {
+			host = singbox.FormatHostForURL(resolvedHost)
+		}
+	case host == "" || strings.HasPrefix(host, "0.0.0.0") || strings.HasPrefix(host, "[::]"):
+		uiHost := resolvedHost
+		if uiHost == "" && s.cfg != nil {
+			uiHost = strings.Trim(strings.TrimSpace(s.cfg.UIHost), "[]")
+		}
 		if uiHost == "" || uiHost == "::" || uiHost == "0.0.0.0" {
 			uiHost = "127.0.0.1"
 		}
 		host = net.JoinHostPort(uiHost, fmt.Sprintf("%d", s.cfg.UIPort))
 	}
+
 	token := s.getSubscriptionToken()
 	var base string
 	if token != "" {
@@ -557,19 +583,10 @@ func (s *Server) buildClashSubURL(r *http.Request) string {
 }
 
 // resolveServerHost gets the clean host/domain/IP for node connection URLs.
-// It prioritizes the client's Host header, then X-Forwarded-Host, and falls back to server config.
+// It prioritizes custom cfg.SubHost, then public request host headers, then auto-detected public IP.
 func (s *Server) resolveServerHost(r *http.Request) string {
-	candidate := r.Header.Get("X-Forwarded-Host")
-	if candidate == "" {
-		candidate = r.Host
-	}
-	serverHost := extractHostFromRequest(candidate)
-	if serverHost == "" || serverHost == "127.0.0.1" || serverHost == "localhost" || serverHost == "0.0.0.0" || serverHost == "::" {
-		if s.cfg != nil && s.cfg.UIHost != "" && s.cfg.UIHost != "0.0.0.0" && s.cfg.UIHost != "::" && s.cfg.UIHost != "127.0.0.1" {
-			serverHost = s.cfg.UIHost
-		}
-	}
-	return serverHost
+	host, _ := s.resolveSubHost(r)
+	return host
 }
 
 func (s *Server) handleSingBoxRawSub(w http.ResponseWriter, r *http.Request) {
@@ -581,7 +598,8 @@ func (s *Server) handleSingBoxRawSub(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	serverHost := s.resolveServerHost(r)
+	serverHost, subSource := s.resolveSubHost(r)
+	nodes = applySubHostToNodes(nodes, serverHost, subSource)
 
 	urls := GenerateRawSubscription(nodes, serverHost)
 	rawText := strings.Join(urls, "\n")
@@ -605,7 +623,8 @@ func (s *Server) handleSingBoxClashSub(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	serverHost := s.resolveServerHost(r)
+	serverHost, subSource := s.resolveSubHost(r)
+	nodes = applySubHostToNodes(nodes, serverHost, subSource)
 
 	yamlContent := GenerateClashYAML(nodes, serverHost)
 
@@ -634,7 +653,8 @@ func (s *Server) handleSingBoxGetSub(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	serverHost := s.resolveServerHost(r)
+	serverHost, subSource := s.resolveSubHost(r)
+	nodes = applySubHostToNodes(nodes, serverHost, subSource)
 
 	format := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("format")))
 	accept := strings.ToLower(r.Header.Get("Accept"))
@@ -682,6 +702,9 @@ func (s *Server) handleSingBoxGetSub(w http.ResponseWriter, r *http.Request) {
 		Enabled:           true,
 		SubURL:            genericURL,
 		ClashSubURL:       clashURL,
+		SubHost:           s.cfg.GetSubHost(),
+		EffectiveSubHost:  serverHost,
+		SubHostSource:     subSource,
 		Token:             s.getSubscriptionToken(),
 		Port:              s.cfg.UIPort,
 		AgeEncryptEnabled: s.cfg.AgeEncryptEnabled,
@@ -707,8 +730,14 @@ func (s *Server) handleSubscriptionInfo(w http.ResponseWriter, r *http.Request) 
 		s.writeError(w, 500, "subscription metadata unavailable")
 		return
 	}
+	subHost, subSource := s.resolveSubHost(r)
+	customHost := ""
+	if s.cfg != nil {
+		customHost = s.cfg.GetSubHost()
+	}
 	s.writeJSON(w, http.StatusOK, map[string]any{
 		"ok": true, "sub_url": s.buildGenericSubURL(r), "clash_sub_url": s.buildClashSubURL(r),
+		"sub_host": customHost, "effective_sub_host": subHost, "sub_host_source": subSource,
 		"node_count": len(nodes), "age_encrypt_enabled": s.cfg.AgeEncryptEnabled, "age_public_key": s.cfg.AgePublicKey,
 	})
 }

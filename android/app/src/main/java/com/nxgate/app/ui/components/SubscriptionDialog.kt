@@ -67,6 +67,8 @@ fun SubscriptionDialog(
     var nodeCount by remember { mutableIntStateOf(0) }
     var isAgeEnabled by remember { mutableStateOf(false) }
     var agePublicKey by remember { mutableStateOf("") }
+    var effectiveSubHost by remember { mutableStateOf("") }
+    var subHostSource by remember { mutableStateOf("") }
 
     var selectedFilterIndex by remember { mutableIntStateOf(0) }
     val filterOptions = listOf(
@@ -103,6 +105,8 @@ fun SubscriptionDialog(
             nodeCount = info.nodeCount
             isAgeEnabled = info.ageEncryptEnabled
             agePublicKey = info.agePublicKey
+            effectiveSubHost = info.effectiveSubHost
+            subHostSource = info.subHostSource
         }
         isLoading = false
     }
@@ -165,6 +169,24 @@ fun SubscriptionDialog(
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+
+                if (effectiveSubHost.isNotBlank()) {
+                    val isEn = strings == AppStringsEn
+                    val srcLabel = when (subHostSource) {
+                        "custom" -> if (isEn) "Custom" else "自定义"
+                        "request" -> if (isEn) "Request Host" else "访问域名/公网IP"
+                        "config" -> "UI_HOST"
+                        "auto_interface" -> if (isEn) "Auto NIC IP" else "自动获取(网卡公网IP)"
+                        "auto_public" -> if (isEn) "Auto Public IP" else "自动获取(公网探测)"
+                        "fallback" -> if (isEn) "Fallback" else "回退地址"
+                        else -> if (isEn) "Auto" else "自动获取"
+                    }
+                    Text(
+                        text = if (isEn) "Bind Host: $effectiveSubHost ($srcLabel)" else "绑定地址: $effectiveSubHost（$srcLabel）",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
 
                 if (isAgeEnabled) {
                     Surface(

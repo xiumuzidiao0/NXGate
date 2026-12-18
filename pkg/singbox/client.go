@@ -94,9 +94,12 @@ type OutboundResponse struct {
 type SubResponse struct {
 	OK           bool     `json:"ok"`
 	Enabled      bool     `json:"enabled"`
-	SubURL       string   `json:"sub_url,omitempty"`
-	ClashSubURL  string   `json:"clash_sub_url,omitempty"`
-	Port         int      `json:"port,omitempty"`
+	SubURL            string   `json:"sub_url,omitempty"`
+	ClashSubURL       string   `json:"clash_sub_url,omitempty"`
+	SubHost           string   `json:"sub_host,omitempty"`
+	EffectiveSubHost  string   `json:"effective_sub_host,omitempty"`
+	SubHostSource     string   `json:"sub_host_source,omitempty"`
+	Port              int      `json:"port,omitempty"`
 	Token        string   `json:"token,omitempty"`
 	Filename     string   `json:"filename,omitempty"`
 	NodeCount         int      `json:"node_count"`
@@ -248,6 +251,15 @@ func (c *Client) InvalidateStatusCache() {
 	c.cachedStatus = nil
 	c.cachedAt = time.Time{}
 	c.statusMu.Unlock()
+}
+
+// SetServerAddr updates the preferred host/IP override used by the native sing-box manager
+// when generating share links. Passing an empty string reverts to automatic detection.
+func (c *Client) SetServerAddr(addr string) {
+	if c == nil || c.native == nil {
+		return
+	}
+	c.native.SetServerAddr(addr)
 }
 
 func (c *Client) effectiveStatusCacheTTL() time.Duration {

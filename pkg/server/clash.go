@@ -31,9 +31,11 @@ func GenerateClashYAML(nodes []singbox.Node, defaultServerHost string) string {
 	usedNames := make(map[string]int)
 
 	for _, n := range nodes {
-		// Clean server address
+		// Clean server address; override placeholder or non-public/private IPs when a better default is available.
 		srv := strings.TrimSpace(n.Address)
-		if srv == "" || srv == "0.0.0.0" || srv == "127.0.0.1" || srv == "localhost" || strings.EqualFold(srv, "auto") {
+		if defaultServerHost != "" && strings.TrimSpace(n.Host) == "" && singbox.IsNonPublicHost(srv) {
+			srv = defaultServerHost
+		} else if srv == "" {
 			srv = defaultServerHost
 		}
 		if srv == "" {
@@ -325,6 +327,12 @@ func escapeYAMLString(s string) string {
 // extractHostFromRequest gets the clean host/domain/IP from an incoming HTTP request
 func extractHostFromRequest(host string) string {
 	h := strings.TrimSpace(host)
+	if h == "" {
+		return ""
+	}
+	if strings.HasPrefix(h, "[") && strings.HasSuffix(h, "]") {
+		return strings.Trim(h, "[]")
+	}
 	if strings.Contains(h, ":") {
 		if sh, _, err := net.SplitHostPort(h); err == nil {
 			return sh

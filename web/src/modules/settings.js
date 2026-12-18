@@ -3,6 +3,8 @@ import { getLanguage, localize, t, tAlert, tConfirm } from '../i18n-runtime.js';
 import { fetchDynamicGroups, fetchPortRules } from './matrix.js';
 import { switchView } from './shell.js';
 import { fetchNodes } from './nodes.js';
+import { fetchSingBoxOverview } from './singbox/nodes.js';
+import { formatSubHostStatus } from './singbox/subscription.js';
 import { fetchStatus } from '../transport.js';
 import { alert, escapeHtml, showToast } from '../utils.js';
 
@@ -86,6 +88,9 @@ export async function loadSettingsForm() {
         document.getElementById('cfg-tg-chatid').value = data.telegram_chat_id || '';
         const agePubEl = document.getElementById('cfg-age-pubkey');
         if (agePubEl) agePubEl.value = data.age_public_key || '';
+        const subHostEl = document.getElementById('cfg-sub-host');
+        if (subHostEl) subHostEl.value = data.sub_host || '';
+        detectSubHost(false);
         switchSettingsTab('base');
     } catch (err) {
         console.warn('获取系统配置失败:', err);
@@ -106,6 +111,37 @@ export function randomPassword() {
     let res = '';
     for (let i = 0; i < 14; i++) res += chars.charAt(Math.floor(Math.random() * chars.length));
     document.getElementById('cfg-password').value = res;
+}
+
+export async function detectSubHost(showNotice = true) {
+    const statusEl = document.getElementById('cfg-sub-host-status');
+    try {
+        const query = showNotice ? '?refresh=1' : '';
+        const res = await fetch(`/api/singbox/subscription/detect-host${query}`);
+        if (!res.ok) return;
+        const info = await res.json();
+        const text = formatSubHostStatus(info.effective_sub_host, info.sub_host_source, info.detected_host);
+        if (statusEl && text) {
+            statusEl.textContent = text;
+        }
+        if (showNotice) {
+            if (info.detected_host) {
+                showToast(localize(`已自动探测公网地址: ${info.detected_host}（留空保存即可使用自动获取）`, `Auto-detected public address: ${info.detected_host} (leave blank & save for auto)`));
+            } else {
+                tAlert('未能自动探测到公网 IP，若位于内网/NAT 后请手动填写域名或公网 IP。', 'Could not auto-detect a public IP. Enter a custom domain or public IP if behind NAT.');
+            }
+        }
+    } catch (err) {
+        if (showNotice) {
+            alert(localize('自动检测失败: ', 'Auto-detect failed: ') + err);
+        }
+    }
+}
+
+export function resetSubHostAuto() {
+    const el = document.getElementById('cfg-sub-host');
+    if (el) el.value = '';
+    showToast(localize('已切换为自动获取公网 IP，请点击「保存并生效」', 'Switched to auto public IP detection. Click Save & Apply.'));
 }
 
 export async function saveSettings(e) {
@@ -138,6 +174,7 @@ export async function saveSettings(e) {
     const tgToken = document.getElementById('cfg-tg-token').value.trim();
     const tgChatID = document.getElementById('cfg-tg-chatid').value.trim();
     const agePub = (document.getElementById('cfg-age-pubkey')?.value || '').trim();
+    const subHost = (document.getElementById('cfg-sub-host')?.value || '').trim();
 
     const payload = {
         ui_port: webPort,
@@ -153,7 +190,8 @@ export async function saveSettings(e) {
         telegram_bot_token: tgToken,
         telegram_chat_id: tgChatID,
         age_public_key: agePub,
-        age_encrypt_enabled: !!agePub
+        age_encrypt_enabled: !!agePub,
+        sub_host: subHost
     };
     if (disableAuth) {
         payload.ui_password = '';
@@ -199,6 +237,7 @@ export async function saveSettings(e) {
         } else {
             fetchStatus();
             fetchNodes();
+            fetchSingBoxOverview();
         }
     } catch (err) {
         alert(localize('网络请求失败: ', 'Network request failed: ') + err);

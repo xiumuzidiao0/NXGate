@@ -540,7 +540,18 @@ class ApiClient {
         val clashSubUrl: String,
         val nodeCount: Int = 0,
         val ageEncryptEnabled: Boolean = false,
-        val agePublicKey: String = ""
+        val agePublicKey: String = "",
+        val subHost: String = "",
+        val effectiveSubHost: String = "",
+        val subHostSource: String = ""
+    )
+
+    data class SubHostDetectResult(
+        val subHost: String = "",
+        val detectedHost: String = "",
+        val detectedSource: String = "",
+        val effectiveSubHost: String = "",
+        val subHostSource: String = ""
     )
 
     suspend fun fetchSubscriptionInfo(profile: ServerProfile): Result<SubscriptionInfo> = withContext(Dispatchers.IO) {
@@ -556,13 +567,37 @@ class ApiClient {
                     val count = json.optInt("node_count", 0)
                     val ageOn = json.optBoolean("age_encrypt_enabled", false)
                     val agePub = json.optString("age_public_key", "")
-                    Result.success(SubscriptionInfo(subUrl, clashUrl, count, ageOn, agePub))
+                    val subHost = json.optString("sub_host", "")
+                    val effectiveSubHost = json.optString("effective_sub_host", "")
+                    val subHostSource = json.optString("sub_host_source", "")
+                    Result.success(SubscriptionInfo(subUrl, clashUrl, count, ageOn, agePub, subHost, effectiveSubHost, subHostSource))
                 } else {
                     Result.success(SubscriptionInfo(fallbackGeneric, fallbackClash))
                 }
             }
         } catch (e: Exception) {
             Result.success(SubscriptionInfo(fallbackGeneric, fallbackClash))
+        }
+    }
+
+    suspend fun detectSubHost(profile: ServerProfile, refresh: Boolean = false): Result<SubHostDetectResult> = withContext(Dispatchers.IO) {
+        try {
+            val path = if (refresh) "/api/singbox/subscription/detect-host?refresh=1" else "/api/singbox/subscription/detect-host"
+            executeCall(profile, path).use { resp ->
+                if (!resp.isSuccessful) return@withContext Result.failure(Exception("HTTP ${resp.code}: ${resp.message}"))
+                val obj = JSONObject(resp.body?.string() ?: "{}")
+                Result.success(
+                    SubHostDetectResult(
+                        subHost = obj.optString("sub_host", ""),
+                        detectedHost = obj.optString("detected_host", ""),
+                        detectedSource = obj.optString("detected_source", ""),
+                        effectiveSubHost = obj.optString("effective_sub_host", ""),
+                        subHostSource = obj.optString("sub_host_source", "")
+                    )
+                )
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
         }
     }
 
@@ -901,6 +936,7 @@ class ApiClient {
                     uiUsername = obj.optString("ui_username", ""),
                     uiPassword = obj.optString("ui_password", ""),
                     subToken = obj.optString("sub_token", ""),
+                    subHost = obj.optString("sub_host", ""),
                     ageEncryptEnabled = obj.optBoolean("age_encrypt_enabled", false),
                     agePublicKey = obj.optString("age_public_key", ""),
                     proxyPort = obj.optInt("proxy_port", 7928),
@@ -934,6 +970,7 @@ class ApiClient {
                 }
                 if (settings.uiPassword.isNotBlank()) put("ui_password", settings.uiPassword)
                 if (settings.subToken.isNotBlank()) put("sub_token", settings.subToken)
+                put("sub_host", settings.subHost)
                 put("age_encrypt_enabled", settings.ageEncryptEnabled)
                 put("age_public_key", settings.agePublicKey)
                 put("proxy_port", settings.proxyPort)

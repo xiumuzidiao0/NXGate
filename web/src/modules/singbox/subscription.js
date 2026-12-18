@@ -1,6 +1,45 @@
 import { appState } from '../../state.js';
-import { localize, tAlert } from '../../i18n-runtime.js';
-import { copyText, sanitizeShareURL, sanitizeSubURL, showToast } from '../../utils.js';
+import { getLanguage, localize, tAlert } from '../../i18n-runtime.js';
+import { alert, copyText, sanitizeShareURL, sanitizeSubURL, showToast } from '../../utils.js';
+import { fetchSingBoxOverview } from './nodes.js';
+
+export function formatSubHostStatus(effectiveHost, source, detectedHost = '') {
+    const isEn = getLanguage() === 'en';
+    const sourceLabels = isEn
+        ? {
+            custom: 'Custom override',
+            request: 'Public request host',
+            config: 'Configured UI_HOST',
+            auto_interface: 'Auto-detected NIC public IP',
+            auto_public: 'Auto-detected public IP',
+            fallback: 'Fallback (no public IP detected)'
+        }
+        : {
+            custom: '自定义绑定',
+            request: '访问域名/公网 IP',
+            config: '配置 UI_HOST',
+            auto_interface: '自动获取(网卡公网 IP)',
+            auto_public: '自动获取(公网探测)',
+            fallback: '回退地址(未探测到公网 IP)'
+        };
+    const hostText = effectiveHost || (isEn ? 'Auto / unavailable' : '待检测');
+    const srcText = sourceLabels[source] || (isEn ? 'Auto-detect' : '自动获取');
+    let line = isEn ? `Active: ${hostText} (${srcText})` : `当前生效: ${hostText}（${srcText}）`;
+    if (detectedHost && source === 'custom' && detectedHost !== effectiveHost) {
+        line += isEn ? ` · Auto-detected: ${detectedHost}` : ` · 自动探测: ${detectedHost}`;
+    }
+    return line;
+}
+
+export function syncSubHostModalFields() {
+    const sub = appState.singBoxOverview?.subscription;
+    const inputEl = document.getElementById('sub-filter-host-input');
+    const statusEl = document.getElementById('sub-filter-host-status');
+    if (inputEl) inputEl.value = sub?.sub_host || '';
+    if (statusEl) {
+        statusEl.textContent = formatSubHostStatus(sub?.effective_sub_host || '', sub?.sub_host_source || '');
+    }
+}
 
 export function getGenericSubURL() {
     if (appState.singBoxOverview && appState.singBoxOverview.subscription && appState.singBoxOverview.subscription.sub_url) {
@@ -140,8 +179,49 @@ export function openSubFilterModal() {
         tAlert('sing-box 未安装，无法生成定制订阅', 'sing-box not installed; cannot generate customized subscription');
         return;
     }
+    syncSubHostModalFields();
     updateSubFilterPreview();
     document.getElementById('sub-filter-modal')?.classList.add('open');
+}
+
+async function applySubFilterHostValue(nextHost, okMsgZh, okMsgEn) {
+    try {
+        const res = await fetch('/api/settings', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ sub_host: nextHost })
+        });
+        const ret = await res.json().catch(() => ({}));
+        if (!res.ok) {
+            tAlert('保存失败: ' + (ret.error || '未知错误'), 'Save failed: ' + (ret.error || 'Unknown error'));
+            return;
+        }
+        const cfgInput = document.getElementById('cfg-sub-host');
+        if (cfgInput) cfgInput.value = ret.settings?.sub_host ?? nextHost;
+        await fetchSingBoxOverview();
+        syncSubHostModalFields();
+        updateSubFilterPreview();
+        const cfgStatus = document.getElementById('cfg-sub-host-status');
+        const sub = appState.singBoxOverview?.subscription;
+        if (cfgStatus && sub) {
+            cfgStatus.textContent = formatSubHostStatus(sub.effective_sub_host || '', sub.sub_host_source || '');
+        }
+        showToast(localize(okMsgZh, okMsgEn));
+    } catch (err) {
+        alert(localize('网络请求失败: ', 'Network request failed: ') + err);
+    }
+}
+
+export async function saveSubFilterHost() {
+    const val = (document.getElementById('sub-filter-host-input')?.value || '').trim();
+    if (!val) {
+        return resetSubFilterHostAuto();
+    }
+    return applySubFilterHostValue(val, `已绑定订阅地址: ${val}`, `Subscription host bound to: ${val}`);
+}
+
+export async function resetSubFilterHostAuto() {
+    return applySubFilterHostValue('', '已恢复自动获取公网 IP', 'Reverted to auto public IP detection');
 }
 
 export function closeSubFilterModal() {

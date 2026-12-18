@@ -519,6 +519,15 @@
                             <button type="button" class="btn btn-outline" data-action="openAgeKeyHelper" data-i18n="set.key_helper">密钥助手</button>
                         </div>
                     </div>
+                    <div class="form-group">
+                        <label class="form-label" for="cfg-sub-host" data-i18n="set.sub_host">订阅绑定域名 / IP (留空自动获取公网 IP)</label>
+                        <div class="input-addon">
+                            <input id="cfg-sub-host" class="input-field mono text-xs" type="text" placeholder="留空自动获取，或填入 vpn.example.com / 203.0.113.10" data-i18n-placeholder="set.sub_host_ph">
+                            <button type="button" class="btn btn-outline btn-sm" data-action="detectSubHost" data-i18n="set.sub_host_detect">自动检测</button>
+                            <button type="button" class="btn btn-outline btn-sm" data-action="resetSubHostAuto" data-i18n="set.sub_host_auto">恢复自动</button>
+                        </div>
+                        <small id="cfg-sub-host-status" data-i18n="set.sub_host_help">留空时优先使用公网访问域名或自动探测服务器公网 IP，避免订阅误绑定内网/虚拟网卡 IP。保存后仅需填域名或 IP（不含协议和端口）。</small>
+                    </div>
                     <div class="settings-section">
                         <div class="settings-section-title" data-i18n="set.pool_section_title">节点池与地区均衡策略</div>
                         <small class="settings-section-desc" data-i18n="set.pool_section_desc">控制活跃候选池容量、总库保留上限及日/韩/美数量限制，避免小众地区被挤出并自主权衡探测资源消耗。</small>
@@ -1174,6 +1183,16 @@
                     <label class="form-label qr-label" data-i18n="sub_filter.custom_country">指定国家代码 (可选)</label>
                     <input id="sub-filter-custom-country" type="text" class="input-field w-full mono text-xs" placeholder="例如: JP,SG,KR" data-i18n-placeholder="sub_filter.custom_country_ph" data-input-action="updateSubFilterPreview">
                 </div>
+            </div>
+
+            <div class="card p-3 mb-4" style="background: var(--bg-card-sub); border: 1px solid var(--border);">
+                <div class="form-label qr-label mb-1" data-i18n="sub_filter.host_label">订阅绑定域名 / IP (留空自动获取)</div>
+                <div class="input-addon">
+                    <input id="sub-filter-host-input" type="text" class="input-field mono text-xs" placeholder="留空自动获取公网 IP，或填入域名/IP" data-i18n-placeholder="sub_filter.host_ph">
+                    <button type="button" class="btn btn-outline btn-sm" data-action="saveSubFilterHost" data-i18n="sub_filter.host_save">保存</button>
+                    <button type="button" class="btn btn-outline btn-sm" data-action="resetSubFilterHostAuto" data-i18n="sub_filter.host_auto">自动</button>
+                </div>
+                <small id="sub-filter-host-status" class="text-xs"></small>
             </div>
 
             <div class="card p-3 mb-4" style="background: var(--bg-card-sub); border: 1px solid var(--border);">

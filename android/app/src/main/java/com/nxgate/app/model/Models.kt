@@ -485,6 +485,7 @@ data class ServerSettingsDTO(
     val uiUsername: String = "admin",
     val uiPassword: String = "",
     val subToken: String = "",
+    val subHost: String = "",
     val ageEncryptEnabled: Boolean = false,
     val agePublicKey: String = "",
     val proxyPort: Int = 7928,

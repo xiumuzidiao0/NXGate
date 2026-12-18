@@ -496,6 +496,9 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	}
 
 	current := s.cfg.GetSettings()
+	if s.singboxClient != nil {
+		s.singboxClient.SetServerAddr(current.SubHost)
+	}
 	restartRequired := current.UIPort != prevSettings.UIPort || current.ProxyPort != prevSettings.ProxyPort
 	stats.LogInfo("Server", "管理员通过 Web 控制台更新了系统配置: 账号=%s, 路径=/%s, Web端口=%d, 代理端口=%d (需重启=%v)",
 		current.UIUsername, current.UIPath, current.UIPort, current.ProxyPort, restartRequired)

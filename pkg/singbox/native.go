@@ -310,22 +310,140 @@ func (m *NativeManager) ListNodes(ctx context.Context) ([]Node, error) {
 	return res, nil
 }
 
-func (m *NativeManager) resolveShareAddr() string {
-	if strings.TrimSpace(m.ServerAddr) != "" {
-		return strings.TrimSpace(m.ServerAddr)
+// SetServerAddr updates the optional host/IP override for generated share URLs
+// and clears any cached auto-detected address.
+func (m *NativeManager) SetServerAddr(addr string) {
+	if m == nil {
+		return
 	}
+	trimmed := strings.Trim(strings.TrimSpace(addr), "[]")
 	m.mu.Lock()
-	if m.cachedAddr != "" {
-		a := m.cachedAddr
-		m.mu.Unlock()
-		return a
-	}
+	m.ServerAddr = trimmed
+	m.cachedAddr = ""
 	m.mu.Unlock()
+}
 
-	addr := "127.0.0.1"
+// IsNonPublicIP reports whether ip is nil or belongs to loopback, RFC 1918 / ULA private,
+// link-local, CGNAT (100.64.0.0/10), benchmarking (198.18.0.0/15), multicast, unspecified,
+// or reserved ranges that remote proxy clients cannot dial over the public Internet.
+func IsNonPublicIP(ip net.IP) bool {
+	if ip == nil {
+		return true
+	}
+	if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast() || ip.IsUnspecified() {
+		return true
+	}
+	if ip4 := ip.To4(); ip4 != nil {
+		if ip4[0] == 0 || ip4[0] >= 240 {
+			return true
+		}
+		// RFC 6598 CGNAT (Tailscale / carrier-grade NAT / cloud internal)
+		if ip4[0] == 100 && ip4[1] >= 64 && ip4[1] <= 127 {
+			return true
+		}
+		// RFC 2544 benchmarking / fake-ip ranges
+		if ip4[0] == 198 && (ip4[1] == 18 || ip4[1] == 19) {
+			return true
+		}
+	}
+	return false
+}
+
+// IsNonPublicHost reports whether host is empty, a placeholder ("auto"), localhost,
+// or an IP literal belonging to a non-public range. Domain names are treated as public.
+func IsNonPublicHost(host string) bool {
+	h := strings.Trim(strings.TrimSpace(host), "[]")
+	if h == "" {
+		return true
+	}
+	lower := strings.ToLower(h)
+	if lower == "auto" || lower == "localhost" || strings.HasSuffix(lower, ".localhost") {
+		return true
+	}
+	if ip := net.ParseIP(h); ip != nil {
+		return IsNonPublicIP(ip)
+	}
+	return false
+}
+
+func isVirtualInterfaceName(name string) bool {
+	lower := strings.ToLower(name)
+	for _, prefix := range []string{
+		"lo", "tun", "tap", "wg", "docker", "br-", "veth", "virbr",
+		"tailscale", "cni", "flannel", "kube", "zt", "utun", "ppp", "sit", "dummy",
+	} {
+		if strings.HasPrefix(lower, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// DetectPublicInterfaceIP inspects local non-virtual UP network interfaces and returns
+// the first globally routable unicast IP (preferring IPv4 over IPv6), or "" if none exist.
+func DetectPublicInterfaceIP() string {
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return ""
+	}
+	var ipv6Fallback string
+	for _, iface := range ifaces {
+		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		if isVirtualInterfaceName(iface.Name) {
+			continue
+		}
+		addrs, err := iface.Addrs()
+		if err != nil {
+			continue
+		}
+		for _, a := range addrs {
+			var ip net.IP
+			switch v := a.(type) {
+			case *net.IPNet:
+				ip = v.IP
+			case *net.IPAddr:
+				ip = v.IP
+			}
+			if ip == nil || IsNonPublicIP(ip) {
+				continue
+			}
+			if v4 := ip.To4(); v4 != nil {
+				return v4.String()
+			}
+			if ipv6Fallback == "" && ip.IsGlobalUnicast() {
+				ipv6Fallback = ip.String()
+			}
+		}
+	}
+	return ipv6Fallback
+}
+
+func (m *NativeManager) resolveShareAddr() string {
+	m.mu.Lock()
+	override := strings.Trim(strings.TrimSpace(m.ServerAddr), "[]")
+	cached := m.cachedAddr
+	m.mu.Unlock()
+	if override != "" {
+		return override
+	}
+	if cached != "" && !IsNonPublicHost(cached) {
+		return cached
+	}
+
+	if pub := DetectPublicInterfaceIP(); pub != "" {
+		m.mu.Lock()
+		m.cachedAddr = pub
+		m.mu.Unlock()
+		return pub
+	}
+
+	// Fallback to any non-loopback non-virtual IPv4 only when no public interface IP exists.
+	// Do not cache non-public fallbacks so a later public interface is picked up immediately.
 	if ifaces, err := net.Interfaces(); err == nil {
 		for _, iface := range ifaces {
-			if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
+			if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 || isVirtualInterfaceName(iface.Name) {
 				continue
 			}
 			addrs, err := iface.Addrs()
@@ -344,19 +462,17 @@ func (m *NativeManager) resolveShareAddr() string {
 					continue
 				}
 				if v4 := ip.To4(); v4 != nil {
-					addr = v4.String()
-					break
+					return v4.String()
 				}
-			}
-			if addr != "127.0.0.1" {
-				break
 			}
 		}
 	}
-	m.mu.Lock()
-	m.cachedAddr = addr
-	m.mu.Unlock()
-	return addr
+	return "127.0.0.1"
+}
+
+// FormatHostForURL wraps bare IPv6 literals in square brackets for URI host positions.
+func FormatHostForURL(addr string) string {
+	return formatHostForURL(addr)
 }
 
 func formatHostForURL(addr string) string {

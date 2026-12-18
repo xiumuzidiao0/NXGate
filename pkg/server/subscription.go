@@ -640,9 +640,12 @@ func GenerateRawSubscription(nodes []singbox.Node, defaultServerHost string) []s
 
 	for _, n := range nodes {
 		u := strings.TrimSpace(n.URL)
+		origAddr := strings.TrimSpace(n.Address)
 
-		srv := strings.TrimSpace(n.Address)
-		if srv == "" || srv == "0.0.0.0" || srv == "127.0.0.1" || srv == "localhost" || strings.EqualFold(srv, "auto") {
+		srv := origAddr
+		if defaultServerHost != "" && strings.TrimSpace(n.Host) == "" && singbox.IsNonPublicHost(srv) {
+			srv = defaultServerHost
+		} else if srv == "" {
 			srv = defaultServerHost
 		}
 
@@ -650,11 +653,16 @@ func GenerateRawSubscription(nodes []singbox.Node, defaultServerHost string) []s
 			// Fallback: construct standard URL if n.URL is missing
 			u = constructFallbackURL(n, srv)
 		} else if srv != "" {
-			// Replace @auto with the actual server host/IP
-			u = strings.ReplaceAll(u, "@auto:", "@"+srv+":")
-			u = strings.ReplaceAll(u, "@auto#", "@"+srv+"#")
-			u = strings.ReplaceAll(u, "@auto?", "@"+srv+"?")
-			u = strings.ReplaceAll(u, "-auto", "-"+srv)
+			// Replace @auto or any non-public/stale host with the resolved server host/IP.
+			if strings.Contains(u, "@auto:") || strings.Contains(u, "@auto#") || strings.Contains(u, "@auto?") || strings.Contains(u, "-auto") {
+				hostToken := singbox.FormatHostForURL(srv)
+				u = strings.ReplaceAll(u, "@auto:", "@"+hostToken+":")
+				u = strings.ReplaceAll(u, "@auto#", "@"+hostToken+"#")
+				u = strings.ReplaceAll(u, "@auto?", "@"+hostToken+"?")
+				u = strings.ReplaceAll(u, "-auto", "-"+srv)
+			} else if strings.TrimSpace(n.Host) == "" && (singbox.IsNonPublicHost(origAddr) || (origAddr != "" && origAddr != srv)) {
+				u = rewriteShareURLHost(u, origAddr, srv)
+			}
 		}
 
 		if u != "" {
@@ -680,6 +688,7 @@ func constructFallbackURL(n singbox.Node, srv string) string {
 	if srv == "" || n.Port <= 0 {
 		return ""
 	}
+	srvHost := singbox.FormatHostForURL(srv)
 
 	name := strings.TrimSpace(n.Name)
 	if name == "" {
@@ -705,7 +714,7 @@ func constructFallbackURL(n singbox.Node, srv string) string {
 			flow = "xtls-rprx-vision"
 		}
 		return fmt.Sprintf("vless://%s@%s:%d?encryption=none&flow=%s&security=reality&sni=%s&fp=chrome&pbk=%s&type=tcp#%s",
-			n.UUID, srv, n.Port, flow, sni, n.PBK, escapedName)
+			n.UUID, srvHost, n.Port, flow, sni, n.PBK, escapedName)
 	}
 
 	// 2. Hysteria2
@@ -715,25 +724,25 @@ func constructFallbackURL(n singbox.Node, srv string) string {
 			sni = srv
 		}
 		return fmt.Sprintf("hysteria2://%s@%s:%d?insecure=1&sni=%s#%s",
-			n.Password, srv, n.Port, sni, escapedName)
+			n.Password, srvHost, n.Port, sni, escapedName)
 	}
 
 	// 3. TUIC
 	if strings.Contains(rawProto, "tuic") || strings.Contains(fullProto, "tuic") {
 		return fmt.Sprintf("tuic://%s:%s@%s:%d?congestion_control=bbr&alpn=h3&sni=%s&allow_insecure=1#%s",
-			n.UUID, n.Password, srv, n.Port, srv, escapedName)
+			n.UUID, n.Password, srvHost, n.Port, srv, escapedName)
 	}
 
 	// 4. AnyTLS
 	if strings.Contains(rawProto, "anytls") || strings.Contains(fullProto, "anytls") {
 		return fmt.Sprintf("anytls://%s@%s:%d?insecure=1&allowInsecure=1#%s",
-			n.Password, srv, n.Port, escapedName)
+			n.Password, srvHost, n.Port, escapedName)
 	}
 
 	// 5. Shadowsocks
 	if strings.Contains(rawProto, "shadowsocks") || strings.Contains(fullProto, "shadowsocks") || rawProto == "ss" {
 		userInfo := base64.URLEncoding.EncodeToString([]byte(fmt.Sprintf("%s:%s", n.SSMethod, n.Password)))
-		return fmt.Sprintf("ss://%s@%s:%d#%s", userInfo, srv, n.Port, escapedName)
+		return fmt.Sprintf("ss://%s@%s:%d#%s", userInfo, srvHost, n.Port, escapedName)
 	}
 
 	return ""

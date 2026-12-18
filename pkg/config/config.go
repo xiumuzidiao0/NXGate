@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -44,6 +45,7 @@ type Config struct {
 	UIUsername string
 	UIPassword string
 	SubToken   string // 专属随机安全订阅 Token / 路径
+	SubHost    string // 可选自定义订阅绑定域名或 IP（留空则自动获取公网 IP）
 
 	// age 订阅安全加密
 	AgeEncryptEnabled bool
@@ -93,6 +95,7 @@ type SettingsDTO struct {
 	UIUsername                string   `json:"ui_username"`
 	UIPassword                string   `json:"ui_password,omitempty"`
 	SubToken                  string   `json:"sub_token,omitempty"`
+	SubHost                   string   `json:"sub_host"`
 	AgeEncryptEnabled         bool     `json:"age_encrypt_enabled"`
 	AgePublicKey              string   `json:"age_public_key"`
 	ProxyPort                 int      `json:"proxy_port"`
@@ -259,6 +262,12 @@ func LoadConfig() *Config {
 	}
 
 	subToken := getEnv("SUB_TOKEN", "")
+	subHost := ""
+	if rawSubHost := getEnv("SUB_HOST", ""); rawSubHost != "" {
+		if norm, err := NormalizeSubHost(rawSubHost); err == nil {
+			subHost = norm
+		}
+	}
 	if subToken == "" {
 		subTokenFile := filepath.Join(dataDir, "sub_token.txt")
 		// #nosec G304 -- path is rooted in the operator-controlled data directory.
@@ -339,6 +348,7 @@ func LoadConfig() *Config {
 		UIUsername:        uiUsername,
 		UIPassword:        uiPassword,
 		SubToken:          subToken,
+		SubHost:           subHost,
 		AgeEncryptEnabled: ageEncryptEnabled,
 		AgePublicKey:      agePublicKey,
 
@@ -411,7 +421,7 @@ func (c *Config) settingsLocked() SettingsDTO {
 	return SettingsDTO{
 		ProxyGlobalMaxConnections: &limit,
 		UIPort:                    c.UIPort, UIPath: c.UIPath, UIUsername: c.UIUsername, UIPassword: c.UIPassword,
-		SubToken: c.SubToken, AgeEncryptEnabled: c.AgeEncryptEnabled, AgePublicKey: c.AgePublicKey,
+		SubToken: c.SubToken, SubHost: c.SubHost, AgeEncryptEnabled: c.AgeEncryptEnabled, AgePublicKey: c.AgePublicKey,
 		ProxyPort: c.ProxyPort, ProxyUser: c.ProxyUser, ProxyPass: c.ProxyPass,
 		NodeHotPoolSize:     &hot,
 		NodeStoreMaxSize:    &store,
@@ -475,6 +485,70 @@ func (c *Config) GetProxyCredentials() (string, string) {
 	return c.ProxyUser, c.ProxyPass
 }
 
+// GetSubHost returns the optional custom domain/IP override for subscription URLs and node endpoints.
+// An empty string means automatic detection.
+func (c *Config) GetSubHost() string {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return strings.TrimSpace(c.SubHost)
+}
+
+// NormalizeSubHost validates and normalizes an optional custom subscription host (domain or IP).
+// Empty input returns ("", nil) to represent automatic public IP detection.
+func NormalizeSubHost(raw string) (string, error) {
+	h := strings.TrimSpace(raw)
+	if h == "" {
+		return "", nil
+	}
+	if strings.ContainsAny(h, "\r\n\t /\\?#@'\",") {
+		return "", fmt.Errorf("%w: sub_host 仅支持填写域名或 IP 地址（不含协议、端口或路径）", ErrInvalidSettings)
+	}
+	if strings.HasPrefix(h, "[") && strings.HasSuffix(h, "]") {
+		inner := h[1 : len(h)-1]
+		if ip := net.ParseIP(inner); ip != nil {
+			return ip.String(), nil
+		}
+		return "", fmt.Errorf("%w: sub_host IPv6 地址格式无效", ErrInvalidSettings)
+	}
+	if ip := net.ParseIP(h); ip != nil {
+		return ip.String(), nil
+	}
+	if strings.Contains(h, ":") {
+		return "", fmt.Errorf("%w: sub_host 仅支持填写域名或 IP 地址（请勿包含端口）", ErrInvalidSettings)
+	}
+	h = strings.TrimSuffix(h, ".")
+	if h == "" || len(h) > 253 {
+		return "", fmt.Errorf("%w: sub_host 域名长度无效", ErrInvalidSettings)
+	}
+	labels := strings.Split(h, ".")
+	for _, lbl := range labels {
+		if len(lbl) == 0 || len(lbl) > 63 || lbl[0] == '-' || lbl[len(lbl)-1] == '-' {
+			return "", fmt.Errorf("%w: sub_host 域名格式无效", ErrInvalidSettings)
+		}
+		for i := 0; i < len(lbl); i++ {
+			ch := lbl[i]
+			isAlpha := (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')
+			isDigit := ch >= '0' && ch <= '9'
+			if !isAlpha && !isDigit && ch != '-' {
+				return "", fmt.Errorf("%w: sub_host 包含非法字符", ErrInvalidSettings)
+			}
+		}
+	}
+	if len(labels) == 1 {
+		allDigits := true
+		for i := 0; i < len(labels[0]); i++ {
+			if labels[0][i] < '0' || labels[0][i] > '9' {
+				allDigits = false
+				break
+			}
+		}
+		if allDigits {
+			return "", fmt.Errorf("%w: sub_host 不能为纯数字", ErrInvalidSettings)
+		}
+	}
+	return h, nil
+}
+
 func (c *Config) GetUICredentials() (string, string) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
@@ -532,6 +606,7 @@ func validateSettingsDTO(dto SettingsDTO) error {
 		"ui_username":         dto.UIUsername,
 		"ui_password":         dto.UIPassword,
 		"sub_token":           dto.SubToken,
+		"sub_host":            dto.SubHost,
 		"proxy_user":          dto.ProxyUser,
 		"proxy_pass":          dto.ProxyPass,
 		"telegram_bot_token":  dto.TelegramBotToken,
@@ -547,6 +622,9 @@ func validateSettingsDTO(dto SettingsDTO) error {
 		if strings.ContainsAny(country, "\r\n") {
 			return fmt.Errorf("%w: discovery_countries 不能包含换行符", ErrInvalidSettings)
 		}
+	}
+	if _, err := NormalizeSubHost(dto.SubHost); err != nil {
+		return err
 	}
 	return nil
 }
@@ -569,6 +647,11 @@ func (c *Config) UpdateSettingsWithPresence(dto SettingsDTO, present map[string]
 
 	if present != nil && present["ui_path"] {
 		pending.UIPath = strings.Trim(strings.TrimSpace(dto.UIPath), "/")
+	}
+	if present != nil && present["sub_host"] {
+		if norm, err := NormalizeSubHost(dto.SubHost); err == nil {
+			pending.SubHost = norm
+		}
 	}
 	if disableUIAuth != nil && *disableUIAuth {
 		pending.UIUsername = ""
@@ -598,6 +681,7 @@ func (c *Config) UpdateSettingsWithPresence(dto SettingsDTO, present map[string]
 	}
 	c.applySettingsLocked(pending.settingsLocked())
 	c.UIPath = pending.UIPath
+	c.SubHost = pending.SubHost
 	c.UIUsername = pending.UIUsername
 	c.UIPassword = pending.UIPassword
 	if c.UIPath == "" {
@@ -627,6 +711,11 @@ func (c *Config) applySettingsLocked(dto SettingsDTO) {
 	}
 	if strings.TrimSpace(dto.SubToken) != "" {
 		c.SubToken = strings.Trim(strings.TrimSpace(dto.SubToken), "/")
+	}
+	if strings.TrimSpace(dto.SubHost) != "" {
+		if norm, err := NormalizeSubHost(dto.SubHost); err == nil {
+			c.SubHost = norm
+		}
 	}
 	if strings.TrimSpace(dto.UIUsername) != "" {
 		c.UIUsername = strings.TrimSpace(dto.UIUsername)

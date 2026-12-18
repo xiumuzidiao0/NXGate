@@ -153,6 +153,12 @@ fun ServerSystemScreen(
 
     // SubToken draft
     var subToken by remember { mutableStateOf("") }
+    // Custom Subscription Bind Host / IP draft (blank = auto-detect)
+    var subHost by remember { mutableStateOf("") }
+    var detectedSubHost by remember { mutableStateOf("") }
+    var effectiveSubHost by remember { mutableStateOf("") }
+    var subHostSource by remember { mutableStateOf("") }
+    var isDetectingSubHost by remember { mutableStateOf(false) }
 
     // Node Pool & Regional Balance drafts
     var nodeHotPoolSize by remember { mutableStateOf(250) }
@@ -202,12 +208,22 @@ fun ServerSystemScreen(
                     ageEnabled = s.ageEncryptEnabled
                     agePublicKey = s.agePublicKey
                     subToken = s.subToken
+                    subHost = s.subHost
                     nodeHotPoolSize = s.nodeHotPoolSize
                     nodeStoreMaxSize = s.nodeStoreMaxSize
                     nodeMinPerCountry = s.nodeMinPerCountry
                     nodeMajorCountryCap = s.nodeMajorCountryCap
                     telegramToken = s.telegramBotToken
                     telegramChatId = s.telegramChatID
+                }
+            }
+
+            val detectRes = NXGateApplication.instance.apiClient.detectSubHost(activeServer, refresh = false)
+            if (detectRes.isSuccess) {
+                detectRes.getOrNull()?.let { d ->
+                    detectedSubHost = d.detectedHost
+                    effectiveSubHost = d.effectiveSubHost
+                    subHostSource = d.subHostSource
                 }
             }
 
@@ -811,6 +827,157 @@ fun ServerSystemScreen(
                                     modifier = Modifier.weight(1f)
                                 ) {
                                     Text(strings.saveToken)
+                                }
+                            }
+                        }
+                    }
+
+                    // ==========================================
+                    // 3.5 订阅绑定域名 / IP (默认自动获取)
+                    // ==========================================
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(20.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Public,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                                Text(
+                                    text = strings.subHostTitle,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+
+                            Text(
+                                text = strings.subHostDesc,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+
+                            OutlinedTextField(
+                                value = subHost,
+                                onValueChange = { subHost = it.trim() },
+                                label = { Text(strings.subHostLabel) },
+                                placeholder = { Text("vpn.example.com / 203.0.113.10") },
+                                singleLine = true,
+                                shape = RoundedCornerShape(12.dp),
+                                textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+
+                            if (effectiveSubHost.isNotBlank() || detectedSubHost.isNotBlank()) {
+                                val isEn = strings == AppStringsEn
+                                val srcLabel = when (subHostSource) {
+                                    "custom" -> if (isEn) "Custom" else "自定义"
+                                    "request" -> if (isEn) "Request Host" else "访问域名/公网IP"
+                                    "config" -> "UI_HOST"
+                                    "auto_interface" -> if (isEn) "Auto NIC IP" else "自动获取(网卡公网IP)"
+                                    "auto_public" -> if (isEn) "Auto Public IP" else "自动获取(公网探测)"
+                                    "fallback" -> if (isEn) "Fallback" else "回退地址"
+                                    else -> if (isEn) "Auto" else "自动获取"
+                                }
+                                val summary = buildString {
+                                    if (effectiveSubHost.isNotBlank()) {
+                                        append(if (isEn) "Active: $effectiveSubHost ($srcLabel)" else "当前生效: $effectiveSubHost（$srcLabel）")
+                                    }
+                                    if (detectedSubHost.isNotBlank() && subHostSource == "custom" && detectedSubHost != effectiveSubHost) {
+                                        if (isNotEmpty()) append(" · ")
+                                        append(if (isEn) "Auto: $detectedSubHost" else "自动探测: $detectedSubHost")
+                                    }
+                                }
+                                Text(
+                                    text = summary,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                OutlinedButton(
+                                    enabled = !isDetectingSubHost && !isSavingSettings,
+                                    onClick = {
+                                        if (serverSettings == null) return@OutlinedButton
+                                        scope.launch {
+                                            isDetectingSubHost = true
+                                            val updated = serverSettings!!.copy(subHost = "")
+                                            val saveRes = NXGateApplication.instance.apiClient.saveServerSettings(activeServer, updated)
+                                            if (saveRes.isSuccess) {
+                                                serverSettings = updated
+                                                subHost = ""
+                                                val detectRes = NXGateApplication.instance.apiClient.detectSubHost(activeServer, refresh = true)
+                                                detectRes.getOrNull()?.let { d ->
+                                                    detectedSubHost = d.detectedHost
+                                                    effectiveSubHost = d.effectiveSubHost
+                                                    subHostSource = d.subHostSource
+                                                }
+                                                Toast.makeText(
+                                                    context,
+                                                    strings.localized("已恢复自动获取公网 IP", "Reverted to auto public IP detection"),
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                            } else {
+                                                Toast.makeText(context, strings.localized("保存失败: ${saveRes.exceptionOrNull()?.message}", "Save failed: ${saveRes.exceptionOrNull()?.message}"), Toast.LENGTH_LONG).show()
+                                            }
+                                            isDetectingSubHost = false
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(strings.subHostResetAuto)
+                                }
+
+                                Button(
+                                    enabled = !isSavingSettings && !isDetectingSubHost,
+                                    onClick = {
+                                        if (serverSettings == null) return@Button
+                                        scope.launch {
+                                            isSavingSettings = true
+                                            val updated = serverSettings!!.copy(subHost = subHost.trim())
+                                            val res = NXGateApplication.instance.apiClient.saveServerSettings(activeServer, updated)
+                                            isSavingSettings = false
+                                            if (res.isSuccess) {
+                                                serverSettings = updated
+                                                val detectRes = NXGateApplication.instance.apiClient.detectSubHost(activeServer, refresh = false)
+                                                detectRes.getOrNull()?.let { d ->
+                                                    detectedSubHost = d.detectedHost
+                                                    effectiveSubHost = d.effectiveSubHost
+                                                    subHostSource = d.subHostSource
+                                                }
+                                                Toast.makeText(
+                                                    context,
+                                                    strings.localized("订阅绑定地址已保存并生效！", "Subscription bind host saved!"),
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                            } else {
+                                                Toast.makeText(context, strings.localized("保存失败: ${res.exceptionOrNull()?.message}", "Save failed: ${res.exceptionOrNull()?.message}"), Toast.LENGTH_LONG).show()
+                                            }
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text(strings.subHostSave)
                                 }
                             }
                         }

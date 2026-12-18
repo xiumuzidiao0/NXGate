@@ -218,10 +218,28 @@ async function mockAPI(route) {
   if (path.endsWith("/api/status")) body = status;
   else if (path.endsWith("/api/nodes")) body = reqUrl.searchParams.get("scope") === "all" ? [...nodes, ...coldNodes] : nodes;
   else if (path.endsWith("/api/unlock")) body = {};
-  else if (path.endsWith("/api/singbox/overview")) {
+  else if (path.endsWith("/api/singbox/subscription/detect-host")) {
+    body = {
+      ok: true,
+      sub_host: lastSettingsPost?.sub_host ?? "",
+      detected_host: "203.0.113.10",
+      detected_source: "auto_public",
+      effective_sub_host: (lastSettingsPost?.sub_host || "").trim() || "203.0.113.10",
+      sub_host_source: (lastSettingsPost?.sub_host || "").trim() ? "custom" : "auto_public"
+    };
+  } else if (path.endsWith("/api/singbox/overview")) {
     body = {
       ok: true,
       installed: true,
+      subscription: {
+        ok: true,
+        enabled: true,
+        sub_url: "http://203.0.113.10:8787/tok/api/singbox/subscription",
+        clash_sub_url: "http://203.0.113.10:8787/tok/api/singbox/subscription/clash",
+        sub_host: lastSettingsPost?.sub_host ?? "",
+        effective_sub_host: (lastSettingsPost?.sub_host || "").trim() || "203.0.113.10",
+        sub_host_source: (lastSettingsPost?.sub_host || "").trim() ? "custom" : "auto_public"
+      },
       nodes: [{ name: "Hysteria2-62799.json", protocol: "Hysteria2", port: 62799, outbound: "direct" }],
       available_outbounds: [
         { addr: "direct", label: "直连", is_default: false },
@@ -301,6 +319,7 @@ async function mockAPI(route) {
       discovery_countries: ["JP", "US"],
       telegram_bot_token: "123456:ABC-DEF",
       telegram_chat_id: "987654321",
+      sub_host: lastSettingsPost?.sub_host ?? "",
     };
   } else if (path.endsWith("/api/blacklist/add")) {
     try {
@@ -396,6 +415,7 @@ const browser = await chromium.launch({ executablePath, headless: true, args: ["
 const failures = [];
 try {
   for (const viewport of [390, 768, 1024, 1440]) {
+    lastSettingsPost = null;
     const page = await browser.newPage({ viewport: { width: viewport, height: 900 } });
     const errors = [];
     page.on("console", (message) => {
@@ -610,6 +630,12 @@ try {
     if (!subFilterTitle.includes("定制订阅导出中心")) {
       failures.push(`${viewport}px: expected modal title '定制订阅导出中心', got '${subFilterTitle}'`);
     }
+    const subHostStatusText = await page.locator('#sub-filter-host-status').innerText();
+    if (!subHostStatusText.includes("203.0.113.10")) {
+      failures.push(`${viewport}px: expected sub filter modal to show active detected IP 203.0.113.10, got '${subHostStatusText}'`);
+    }
+    const subModalOverflow = await page.locator('#sub-filter-modal .modal-card').evaluate(el => el.scrollWidth > el.clientWidth + 1);
+    if (subModalOverflow) failures.push(`${viewport}px: sub filter modal overflows horizontally`);
     await page.locator('[data-action="closeSubFilterModal"]').first().click();
     await page.waitForTimeout(100);
 
@@ -702,6 +728,7 @@ try {
     await page.selectOption('#cfg-node-store-max-size', '1200');
     await page.selectOption('#cfg-node-min-per-country', '5');
     await page.selectOption('#cfg-node-major-country-cap', '15');
+    await page.fill('#cfg-sub-host', 'vpn.example.com');
     const settingsOverflow = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1);
     if (settingsOverflow) failures.push(`${viewport}px: settings view overflows horizontally`);
     lastSettingsPost = null;
@@ -712,8 +739,24 @@ try {
       await page.waitForTimeout(60);
     }
     if (!lastSettingsPost || lastSettingsPost.node_hot_pool_size !== -1 || lastSettingsPost.node_store_max_size !== 1200 ||
-        lastSettingsPost.node_min_per_country !== 5 || lastSettingsPost.node_major_country_cap !== 15) {
-      failures.push(`${viewport}px: settings POST missing node pool policy fields: ${JSON.stringify(lastSettingsPost)}`);
+        lastSettingsPost.node_min_per_country !== 5 || lastSettingsPost.node_major_country_cap !== 15 ||
+        lastSettingsPost.sub_host !== 'vpn.example.com') {
+      failures.push(`${viewport}px: settings POST missing node pool policy or sub_host fields: ${JSON.stringify(lastSettingsPost)}`);
+    }
+    await page.evaluate(() => document.querySelector('[data-view="settings"]').click());
+    await page.waitForTimeout(80);
+    await page.locator('[data-action="resetSubHostAuto"]').click();
+    if (await page.locator('#cfg-sub-host').inputValue() !== '') {
+      failures.push(`${viewport}px: resetSubHostAuto did not clear #cfg-sub-host`);
+    }
+    await page.locator('#settings-form button[type="submit"]').click();
+    await page.waitForTimeout(100);
+    if (await page.locator('#app-dialog-ok').isVisible()) {
+      await page.locator('#app-dialog-ok').click();
+      await page.waitForTimeout(60);
+    }
+    if (!lastSettingsPost || lastSettingsPost.sub_host !== '') {
+      failures.push(`${viewport}px: clearing sub_host did not POST empty string: ${JSON.stringify(lastSettingsPost)}`);
     }
     await page.evaluate(data => window.__statusSources[0].handlers.status({data:JSON.stringify(data)}), {
       ...status,

@@ -38,9 +38,18 @@ type Server struct {
 	deepProbeJobs  map[string]*NodeDeepProbeJob
 	deepProbeOrder []string
 	deepProbeSem   chan struct{}
+
+	publicIPMu        sync.Mutex
+	publicIPCache     string
+	publicIPCachedAt  time.Time
+	publicIPProbeFunc func(ctx context.Context) string
 }
 
 func NewServer(cfg *config.Config, pool *nodes.NodePool, vpnMgr *vpn.Manager, tp *tunnel.Pool, dm *tunnel.DynamicGroupManager, pm *proxy.MultiPortManager, tn *notify.TelegramNotifier) *Server {
+	sbClient := singbox.NewClient()
+	if cfg != nil {
+		sbClient.SetServerAddr(cfg.GetSubHost())
+	}
 	s := &Server{
 		cfg:           cfg,
 		pool:          pool,
@@ -49,7 +58,7 @@ func NewServer(cfg *config.Config, pool *nodes.NodePool, vpnMgr *vpn.Manager, tp
 		dynamicMgr:    dm,
 		portMgr:       pm,
 		notifier:      tn,
-		singboxClient: singbox.NewClient(),
+		singboxClient: sbClient,
 		deepProbeJobs: make(map[string]*NodeDeepProbeJob),
 		deepProbeSem:  make(chan struct{}, 3),
 	}
@@ -114,6 +123,7 @@ func (s *Server) Start(ctx context.Context) error {
 	mux.HandleFunc("POST /api/singbox/nodes/outbound", s.handleSingBoxSetOutbound)
 	mux.HandleFunc("DELETE /api/singbox/nodes", s.handleSingBoxDeleteNode)
 	mux.HandleFunc("GET /api/singbox/subscription-info", s.handleSubscriptionInfo)
+	mux.HandleFunc("GET /api/singbox/subscription/detect-host", s.handleDetectSubHost)
 	mux.HandleFunc("GET /api/singbox/subscription", s.handleSingBoxGetSub)
 	mux.HandleFunc("GET /api/singbox/subscription/raw", s.handleSingBoxRawSub)
 	mux.HandleFunc("GET /api/singbox/subscription/clash", s.handleSingBoxClashSub)

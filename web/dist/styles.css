@@ -1899,10 +1899,12 @@ tr:hover {
 }
 .input-addon {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
 }
 .input-addon input {
-  flex: 1;
+  flex: 1 1 180px;
+  min-width: 0;
 }
 .port-card {
   background: var(--surface-1);
