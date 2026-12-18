@@ -1,5 +1,5 @@
 # Stage 1: Native cross-compilation on the build host (avoids slow QEMU Go builds)
-FROM --platform=$BUILDPLATFORM golang:1.26.11-alpine AS builder
+FROM --platform=$BUILDPLATFORM golang:1.26.12-alpine AS builder
 
 ARG TARGETOS=linux
 ARG TARGETARCH
