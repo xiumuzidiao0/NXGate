@@ -379,14 +379,35 @@ func isVirtualInterfaceName(name string) bool {
 	return false
 }
 
+// DetectPublicInterfaceIPv4 returns the first globally routable unicast IPv4 on an UP
+// non-virtual network interface, or "" if none is assigned locally.
+func DetectPublicInterfaceIPv4() string {
+	v4, _ := detectPublicInterfaceIPs()
+	return v4
+}
+
 // DetectPublicInterfaceIP inspects local non-virtual UP network interfaces and returns
 // the first globally routable unicast IP (preferring IPv4 over IPv6), or "" if none exist.
 func DetectPublicInterfaceIP() string {
+	v4, v6 := detectPublicInterfaceIPs()
+	if v4 != "" {
+		return v4
+	}
+	return v6
+}
+
+// DetectPublicInterfaceIPv6 returns the first globally routable unicast IPv6 on an UP
+// non-virtual network interface, or "" if none is assigned locally.
+func DetectPublicInterfaceIPv6() string {
+	_, v6 := detectPublicInterfaceIPs()
+	return v6
+}
+
+func detectPublicInterfaceIPs() (ipv4, ipv6 string) {
 	ifaces, err := net.Interfaces()
 	if err != nil {
-		return ""
+		return "", ""
 	}
-	var ipv6Fallback string
 	for _, iface := range ifaces {
 		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
 			continue
@@ -410,14 +431,18 @@ func DetectPublicInterfaceIP() string {
 				continue
 			}
 			if v4 := ip.To4(); v4 != nil {
-				return v4.String()
-			}
-			if ipv6Fallback == "" && ip.IsGlobalUnicast() {
-				ipv6Fallback = ip.String()
+				if ipv4 == "" {
+					ipv4 = v4.String()
+				}
+			} else if ipv6 == "" && ip.IsGlobalUnicast() {
+				ipv6 = ip.String()
 			}
 		}
+		if ipv4 != "" {
+			return ipv4, ipv6
+		}
 	}
-	return ipv6Fallback
+	return ipv4, ipv6
 }
 
 func (m *NativeManager) resolveShareAddr() string {

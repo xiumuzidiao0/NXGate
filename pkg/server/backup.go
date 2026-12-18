@@ -87,6 +87,9 @@ func (s *Server) handleImportBackup(w http.ResponseWriter, r *http.Request) {
 			settingsDTO.UIUsername = ""
 		}
 		if err := s.cfg.UpdateSettings(settingsDTO); err == nil {
+			if s.singboxClient != nil {
+				s.singboxClient.SetServerAddr(s.cfg.GetSubHost())
+			}
 			restoredCount++
 		} else {
 			restoreErrors = append(restoreErrors, "settings: "+err.Error())

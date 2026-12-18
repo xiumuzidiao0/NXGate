@@ -653,14 +653,7 @@ func GenerateRawSubscription(nodes []singbox.Node, defaultServerHost string) []s
 			// Fallback: construct standard URL if n.URL is missing
 			u = constructFallbackURL(n, srv)
 		} else if srv != "" {
-			// Replace @auto or any non-public/stale host with the resolved server host/IP.
-			if strings.Contains(u, "@auto:") || strings.Contains(u, "@auto#") || strings.Contains(u, "@auto?") || strings.Contains(u, "-auto") {
-				hostToken := singbox.FormatHostForURL(srv)
-				u = strings.ReplaceAll(u, "@auto:", "@"+hostToken+":")
-				u = strings.ReplaceAll(u, "@auto#", "@"+hostToken+"#")
-				u = strings.ReplaceAll(u, "@auto?", "@"+hostToken+"?")
-				u = strings.ReplaceAll(u, "-auto", "-"+srv)
-			} else if strings.TrimSpace(n.Host) == "" && (singbox.IsNonPublicHost(origAddr) || (origAddr != "" && origAddr != srv)) {
+			if strings.TrimSpace(n.Host) == "" && (singbox.IsNonPublicHost(origAddr) || (origAddr != "" && origAddr != srv) || strings.Contains(u, "@auto:")) {
 				u = rewriteShareURLHost(u, origAddr, srv)
 			}
 		}

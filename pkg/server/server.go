@@ -42,6 +42,7 @@ type Server struct {
 	publicIPMu        sync.Mutex
 	publicIPCache     string
 	publicIPCachedAt  time.Time
+	publicIPInFlight  chan struct{}
 	publicIPProbeFunc func(ctx context.Context) string
 }
 

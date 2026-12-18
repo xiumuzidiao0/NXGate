@@ -49,7 +49,7 @@ func TestResolveSubHostAndBuildSubURLPriority(t *testing.T) {
 	reqLAN := httptest.NewRequest(http.MethodGet, "http://192.168.1.50:8787/api/singbox/overview", nil)
 	reqLAN.Host = "192.168.1.50:8787"
 	host, src := s.resolveSubHost(reqLAN)
-	if !singbox.IsNonPublicHost(host) && host != "203.0.113.99" && src != "auto_interface" {
+	if singbox.IsNonPublicHost(host) || (host != "203.0.113.99" && src != "auto_interface") {
 		t.Fatalf("unexpected resolved public host: (%q, %q)", host, src)
 	}
 	if got := s.buildGenericSubURL(reqLAN); !strings.HasPrefix(got, "http://"+host+":8787/tokabc/api/singbox/subscription") {
@@ -134,6 +134,27 @@ func TestRewritePrivateAndCustomHostInSubscriptions(t *testing.T) {
 	}
 	if !strings.Contains(autoRaw[3], "@198.51.100.1:8443") {
 		t.Fatalf("expected existing public IP preserved in auto mode, got %s", autoRaw[3])
+	}
+
+	// Ensure passwords/fragments containing "-auto" are not corrupted when replacing @auto.
+	autoSafe := GenerateRawSubscription([]singbox.Node{{
+		Name: "Hy2-Auto.json", Protocol: "Hysteria2", RawProtocol: "hysteria2",
+		Port: 8443, Address: "auto", Password: "my-auto-password",
+		URL: "hysteria2://my-auto-password@auto:8443?insecure=1&sni=auto#nxgate-hy2-auto",
+	}}, "203.0.113.10")
+	if !strings.Contains(autoSafe[0], "my-auto-password@203.0.113.10:8443") ||
+		!strings.Contains(autoSafe[0], "sni=203.0.113.10") ||
+		!strings.HasSuffix(autoSafe[0], "#nxgate-hy2-203.0.113.10") {
+		t.Fatalf("expected safe @auto/sni=auto rewrite without corrupting password, got %s", autoSafe[0])
+	}
+
+	// Clash YAML must strip brackets from IPv6 server addresses.
+	clashIPv6 := GenerateClashYAML([]singbox.Node{{
+		Name: "Hy2-V6.json", Protocol: "Hysteria2", RawProtocol: "hysteria2",
+		Port: 8443, Address: "[2001:db8::1]", Password: "pw",
+	}}, "")
+	if !strings.Contains(clashIPv6, "server: 2001:db8::1\n") {
+		t.Fatalf("expected bare IPv6 in Clash YAML, got:\n%s", clashIPv6)
 	}
 
 	// Auto mode in Clash YAML also replaces private IPs.

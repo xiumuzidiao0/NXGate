@@ -97,17 +97,23 @@ func defaultProbePublicIP(ctx context.Context) string {
 	return ""
 }
 
-// detectPublicIP resolves the host's public IP via local non-virtual interfaces first,
-// falling back to cached external IP echo endpoints when behind NAT.
+// detectPublicIP resolves the host's public IP with IPv4 preference:
+// 1. Local non-virtual interface public IPv4 (zero network call).
+// 2. Cached external IP echo probe (coalesced across concurrent callers) for NAT IPv4.
+// 3. Local non-virtual interface global IPv6 fallback (IPv6-only hosts).
 func (s *Server) detectPublicIP(ctx context.Context, forceRefresh bool) (string, string) {
-	if ifaceIP := singbox.DetectPublicInterfaceIP(); ifaceIP != "" {
-		return ifaceIP, "auto_interface"
+	if ifaceIPv4 := singbox.DetectPublicInterfaceIPv4(); ifaceIPv4 != "" {
+		return ifaceIPv4, "auto_interface"
 	}
 
-	now := time.Now()
-	if !forceRefresh {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
+	for {
+		now := time.Now()
 		s.publicIPMu.Lock()
-		if !s.publicIPCachedAt.IsZero() {
+		if !forceRefresh && !s.publicIPCachedAt.IsZero() {
 			ttl := publicIPNegativeCacheTTL
 			if s.publicIPCache != "" {
 				ttl = publicIPPositiveCacheTTL
@@ -118,38 +124,59 @@ func (s *Server) detectPublicIP(ctx context.Context, forceRefresh bool) (string,
 				if ip != "" {
 					return ip, "auto_public"
 				}
+				if ifaceIPv6 := singbox.DetectPublicInterfaceIPv6(); ifaceIPv6 != "" {
+					return ifaceIPv6, "auto_interface"
+				}
 				return "", ""
 			}
 		}
+		if waitCh := s.publicIPInFlight; waitCh != nil {
+			s.publicIPMu.Unlock()
+			select {
+			case <-waitCh:
+				forceRefresh = false
+				continue
+			case <-ctx.Done():
+				if ifaceIPv6 := singbox.DetectPublicInterfaceIPv6(); ifaceIPv6 != "" {
+					return ifaceIPv6, "auto_interface"
+				}
+				return "", ""
+			}
+		}
+		doneCh := make(chan struct{})
+		s.publicIPInFlight = doneCh
+		probeFn := s.publicIPProbeFunc
 		s.publicIPMu.Unlock()
-	}
 
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	probeCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
-	defer cancel()
+		probeBudget := time.Duration(len(publicIPEchoEndpoints))*publicIPProbeTimeout + 500*time.Millisecond
+		probeCtx, cancel := context.WithTimeout(ctx, probeBudget)
+		if probeFn == nil {
+			probeFn = defaultProbePublicIP
+		}
+		detected := strings.TrimSpace(probeFn(probeCtx))
+		cancel()
 
-	probeFn := s.publicIPProbeFunc
-	if probeFn == nil {
-		probeFn = defaultProbePublicIP
-	}
-	detected := strings.TrimSpace(probeFn(probeCtx))
-	if ip := net.ParseIP(detected); ip != nil && !singbox.IsNonPublicIP(ip) {
-		detected = ip.String()
-	} else {
-		detected = ""
-	}
+		if ip := net.ParseIP(detected); ip != nil && !singbox.IsNonPublicIP(ip) {
+			detected = ip.String()
+		} else {
+			detected = ""
+		}
 
-	s.publicIPMu.Lock()
-	s.publicIPCache = detected
-	s.publicIPCachedAt = time.Now()
-	s.publicIPMu.Unlock()
+		s.publicIPMu.Lock()
+		s.publicIPCache = detected
+		s.publicIPCachedAt = time.Now()
+		s.publicIPInFlight = nil
+		close(doneCh)
+		s.publicIPMu.Unlock()
 
-	if detected != "" {
-		return detected, "auto_public"
+		if detected != "" {
+			return detected, "auto_public"
+		}
+		if ifaceIPv6 := singbox.DetectPublicInterfaceIPv6(); ifaceIPv6 != "" {
+			return ifaceIPv6, "auto_interface"
+		}
+		return "", ""
 	}
-	return "", ""
 }
 
 func requestHostHeader(r *http.Request) string {
@@ -229,12 +256,16 @@ func rewriteShareURLHost(rawURL, oldHost, newHost string) string {
 
 	if strings.HasPrefix(strings.ToLower(rawURL), "vmess://") {
 		payload := strings.TrimPrefix(rawURL, rawURL[:len("vmess://")])
-		decoded, err := base64.StdEncoding.DecodeString(payload)
-		if err != nil {
-			decoded, err = base64.RawStdEncoding.DecodeString(payload)
-			if err != nil {
-				return rawURL
+		var decoded []byte
+		var err error
+		for _, enc := range []*base64.Encoding{base64.StdEncoding, base64.RawStdEncoding, base64.URLEncoding, base64.RawURLEncoding} {
+			decoded, err = enc.DecodeString(payload)
+			if err == nil {
+				break
 			}
+		}
+		if err != nil {
+			return rawURL
 		}
 		var doc map[string]any
 		if err := json.Unmarshal(decoded, &doc); err != nil {
@@ -269,6 +300,14 @@ func rewriteShareURLHost(rawURL, oldHost, newHost string) string {
 		u.Host = net.JoinHostPort(newHost, port)
 	} else {
 		u.Host = singbox.FormatHostForURL(newHost)
+	}
+
+	if u.RawQuery != "" && strings.Contains(u.RawQuery, "sni=auto") {
+		q := u.Query()
+		if strings.EqualFold(q.Get("sni"), "auto") {
+			q.Set("sni", newHost)
+			u.RawQuery = q.Encode()
+		}
 	}
 
 	if u.Fragment != "" {

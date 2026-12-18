@@ -196,17 +196,22 @@ async function applySubFilterHostValue(nextHost, okMsgZh, okMsgEn) {
             tAlert('保存失败: ' + (ret.error || '未知错误'), 'Save failed: ' + (ret.error || 'Unknown error'));
             return;
         }
+        const normalizedHost = ret.settings?.sub_host ?? nextHost;
         const cfgInput = document.getElementById('cfg-sub-host');
-        if (cfgInput) cfgInput.value = ret.settings?.sub_host ?? nextHost;
+        if (cfgInput) cfgInput.value = normalizedHost;
         await fetchSingBoxOverview();
         syncSubHostModalFields();
+        const modalInput = document.getElementById('sub-filter-host-input');
+        if (modalInput) modalInput.value = normalizedHost;
         updateSubFilterPreview();
         const cfgStatus = document.getElementById('cfg-sub-host-status');
         const sub = appState.singBoxOverview?.subscription;
         if (cfgStatus && sub) {
             cfgStatus.textContent = formatSubHostStatus(sub.effective_sub_host || '', sub.sub_host_source || '');
         }
-        showToast(localize(okMsgZh, okMsgEn));
+        const finalZh = normalizedHost ? `已绑定订阅地址: ${normalizedHost}` : okMsgZh;
+        const finalEn = normalizedHost ? `Subscription host bound to: ${normalizedHost}` : okMsgEn;
+        showToast(localize(finalZh, finalEn));
     } catch (err) {
         alert(localize('网络请求失败: ', 'Network request failed: ') + err);
     }

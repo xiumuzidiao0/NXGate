@@ -41,6 +41,7 @@ func GenerateClashYAML(nodes []singbox.Node, defaultServerHost string) string {
 		if srv == "" {
 			continue
 		}
+		srv = strings.Trim(srv, "[]")
 
 		port := n.Port
 		if port <= 0 {
