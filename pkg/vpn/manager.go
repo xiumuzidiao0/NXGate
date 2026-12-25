@@ -30,10 +30,6 @@ type Manager struct {
 	// governing dynamic group's country / IP-type / purity / unlock constraints.
 	failoverDelegate func() bool
 
-	// autoRotateGuard, when set and returning true, prevents the legacy global
-	// AutoRotator from overriding a governing system-primary dynamic group.
-	autoRotateGuard func() bool
-
 	// lastEgressProbe throttles the userland forwarding check so it runs at most
 	// once per userlandEgressProbeInterval instead of on every health tick.
 	lastEgressProbe time.Time
@@ -170,14 +166,6 @@ func (m *Manager) SetPrimaryFailoverDelegate(fn func() bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.failoverDelegate = fn
-}
-
-// SetAutoRotateGuard installs a predicate checked by the legacy StartAutoRotator
-// loop so it yields whenever the system-primary dynamic group is active.
-func (m *Manager) SetAutoRotateGuard(fn func() bool) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.autoRotateGuard = fn
 }
 
 func (m *Manager) Snapshot() StateSnapshot {
@@ -756,57 +744,6 @@ func (m *Manager) StartHealthChecker(ctx context.Context) {
 						stats.LogError("Health", "主连接外部网络持续不通，判定当前 VPN 节点失效，触发故障自动转移")
 						go m.TriggerAutoFailover()
 					}
-				}
-			}
-		}
-	}()
-}
-
-func (m *Manager) StartAutoRotator(ctx context.Context) {
-	go func() {
-		ticker := time.NewTicker(30 * time.Second)
-		defer ticker.Stop()
-
-		var lastRotated time.Time
-
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				settings := m.cfg.GetSettings()
-				if settings.AutoRotateMinutes <= 0 {
-					continue
-				}
-
-				rotateInterval := time.Duration(settings.AutoRotateMinutes) * time.Minute
-				if !lastRotated.IsZero() && time.Since(lastRotated) < rotateInterval {
-					continue
-				}
-
-				m.mu.RLock()
-				guard := m.autoRotateGuard
-				status := m.status
-				currID := ""
-				if m.activeNode != nil {
-					currID = m.activeNode.ID
-				}
-				currentMode := m.driverMode
-				m.mu.RUnlock()
-
-				if guard != nil && guard() {
-					continue
-				}
-				if status != StatusConnected {
-					continue
-				}
-
-				best := m.pool.SelectBestWithFilter(settings.AutoRotateIPType, settings.DiscoveryCountries, true)
-				if best != nil && best.ID != currID {
-					stats.LogInfo("Rotator", "触发定时自动轮换策略 (周期: %d分钟)，正在平滑切换至新节点: %s (%s, 模式: %s)...",
-						settings.AutoRotateMinutes, best.ID, best.CountryShort, currentMode)
-					_ = m.ConnectWithMode(best, string(currentMode))
-					lastRotated = time.Now()
 				}
 			}
 		}

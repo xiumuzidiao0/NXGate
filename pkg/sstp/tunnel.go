@@ -55,7 +55,7 @@ type Tunnel struct {
 	dnsTransport *http.Transport
 }
 
-func ResolveCandidatePorts(targetPort int, proto string) []int {
+func ResolveCandidatePorts(targetPort int) []int {
 	return ResolveCandidatePortsWithPreferred(targetPort, 0)
 }
 

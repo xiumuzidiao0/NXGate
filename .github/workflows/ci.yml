@@ -72,7 +72,7 @@ jobs:
           go_hit="false"
           web_hit="false"
           android_hit="false"
-          if printf '%s\n' "$CHANGED" | grep -qE '^(cmd/|pkg/|scripts/|web/dist/|go\.mod|go\.sum|install\.sh|VERSION|Dockerfile|\.dockerignore|\.github/(workflows/ci\.yml|actions/verify-go-and-ops/))'; then
+          if printf '%s\n' "$CHANGED" | grep -qE '^(cmd/|pkg/|scripts/|web/dist/|go\.mod|go\.sum|install\.sh|VERSION|\.github/(workflows/ci\.yml|actions/verify-go-and-ops/))'; then
             go_hit="true"
           fi
           if printf '%s\n' "$CHANGED" | grep -qE '^(web/|scripts/verify\.sh|VERSION|\.github/(workflows/ci\.yml|actions/verify-webui/))'; then

@@ -19,13 +19,6 @@ type mockPrimaryConnector struct {
 	connectCalls  int
 }
 
-func (m *mockPrimaryConnector) Connect(target *nodes.Node) error {
-	m.connectCalls++
-	m.connectedNode = target
-	m.status = "connected"
-	return nil
-}
-
 func (m *mockPrimaryConnector) ConnectWithMode(target *nodes.Node, mode string) error {
 	m.connectCalls++
 	m.connectedNode = target

@@ -12,6 +12,7 @@
   },
   "devDependencies": {
     "esbuild": "^0.28.2",
-    "playwright-core": "1.55.0"
+    "playwright-core": "1.55.0",
+    "qrcode-generator": "^2.0.4"
   }
 }

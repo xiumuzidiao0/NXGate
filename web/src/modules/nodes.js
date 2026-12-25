@@ -56,20 +56,6 @@ export function selectNodeScope(scope) {
     return fetchNodes();
 }
 
-export async function probeSingleNode(nodeId) {
-    if (!nodeId) return;
-    appendLog({ level: 'INFO', module: 'Action', message: localize(`正在对节点 ${nodeId} 发起单点测速与解锁检测...`, `Probing connectivity and service access for ${nodeId}...`) });
-    await fetch('/api/nodes/probe', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ node_ids: [nodeId] })
-    });
-    setTimeout(async () => {
-        await fetchNodes();
-        await fetchUnlockCache();
-    }, 1500);
-}
-
 export async function fetchNodes() {
     try {
         const endpoint = appState.nodeScope === 'all' ? '/api/nodes?scope=all' : '/api/nodes';

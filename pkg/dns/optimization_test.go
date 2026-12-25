@@ -16,18 +16,23 @@ import (
 func TestOptimizationCacheBoundedTTLAndCopies(t *testing.T) {
 	r := NewTunnelResolver(nil, nil)
 	r.capacity = 2
+	save := func(host string, ips []net.IP, ttl time.Duration) {
+		r.mu.Lock()
+		r.saveCacheLocked(host, ips, ttl)
+		r.mu.Unlock()
+	}
 	for _, h := range []string{"a", "b", "c"} {
-		r.saveCache(h, []net.IP{net.ParseIP("192.0.2.1")}, time.Hour)
+		save(h, []net.IP{net.ParseIP("192.0.2.1")}, time.Hour)
 	}
 	if s := r.Stats(); s.Entries != 2 || s.Evictions != 1 {
 		t.Fatal(s)
 	}
-	r.saveCache("zero", []net.IP{net.ParseIP("192.0.2.2")}, 0)
+	save("zero", []net.IP{net.ParseIP("192.0.2.2")}, 0)
 	if r.Stats().Entries != 2 {
 		t.Fatal("zero TTL cached")
 	}
 	r.Clear()
-	r.saveCache("a", []net.IP{net.ParseIP("192.0.2.1")}, time.Second)
+	save("a", []net.IP{net.ParseIP("192.0.2.1")}, time.Second)
 	ips, err := r.LookupIP(context.Background(), "A.")
 	if err != nil {
 		t.Fatal(err)
@@ -39,8 +44,8 @@ func TestOptimizationCacheBoundedTTLAndCopies(t *testing.T) {
 	}
 	r.mu.Lock()
 	r.cache["a"].expiresAt = time.Now().Add(-time.Second)
+	r.saveCacheLocked("b", []net.IP{net.ParseIP("192.0.2.1")}, time.Hour)
 	r.mu.Unlock()
-	r.saveCache("b", []net.IP{net.ParseIP("192.0.2.1")}, time.Hour)
 	if r.Stats().Entries != 1 {
 		t.Fatal("expired entries not pruned")
 	}
@@ -128,7 +133,9 @@ func TestOptimizationDNSClearCancelsAndIsolates(t *testing.T) {
 		t.Fatal(r.Stats())
 	}
 	r2 := NewTunnelResolver(nil, nil)
-	r.saveCache("same", []net.IP{net.ParseIP("192.0.2.1")}, time.Hour)
+	r.mu.Lock()
+	r.saveCacheLocked("same", []net.IP{net.ParseIP("192.0.2.1")}, time.Hour)
+	r.mu.Unlock()
 	if r2.Stats().Entries != 0 {
 		t.Fatal("shared egress cache")
 	}

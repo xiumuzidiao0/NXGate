@@ -36,7 +36,8 @@ class ServerStore(private val context: Context) {
                 val oldBioTimeout = oldPrefs.getInt(KEY_BIOMETRIC_TIMEOUT, 60)
                 val oldClear = oldPrefs.getBoolean(KEY_CLEARTEXT_WARN, true)
                 val oldMode = oldPrefs.getString(KEY_THEME_MODE, "system")
-                val oldPalette = oldPrefs.getString(KEY_THEME_PALETTE, "teal")
+                val defaultPalette = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) "monet" else "pixel"
+                val oldPalette = oldPrefs.getString(KEY_THEME_PALETTE, defaultPalette)
                 val oldAccent = oldPrefs.getString(KEY_THEME_ACCENT, "teal")
                 val oldBase = oldPrefs.getString(KEY_THEME_BASE, "neutral")
 

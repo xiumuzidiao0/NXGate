@@ -74,7 +74,7 @@ const status = {
   major_country_cap: 40,
   node_source: "Fastly",
   blacklist_count: 0,
-  version: "2.5.0",
+  version: "2.6.8",
   tunnels: [
     {
       id: "t-1",
@@ -87,7 +87,7 @@ const status = {
     }
   ],
   port_rules: [
-    { port: 7928, enabled: true, auth_mode: "default_web", policy: "round_robin" },
+    { port: 7928, enabled: true, auth_mode: "random", policy: "round_robin" },
     { port: 7929, enabled: true, bound_group_ids: ["dg-1"], auth_mode: "none", policy: "round_robin" }
   ],
   dynamic_groups: [],
@@ -314,9 +314,6 @@ async function mockAPI(route) {
       node_store_max_size: 600,
       node_min_per_country: 3,
       node_major_country_cap: 40,
-      auto_rotate_minutes: 15,
-      auto_rotate_ip_type: "residential",
-      discovery_countries: ["JP", "US"],
       telegram_bot_token: "123456:ABC-DEF",
       telegram_chat_id: "987654321",
       sub_host: lastSettingsPost?.sub_host ?? "",
@@ -394,7 +391,7 @@ async function mockAPI(route) {
     body = {
       ok: true,
       app: "nxgate",
-      version: "2.5.4",
+      version: "2.6.8",
       status: "connected",
       tunnels_count: 1
     };
@@ -435,7 +432,10 @@ try {
         close() {}
       };
     });
-    await page.route("**/create-qr-code/**", (route) => route.fulfill({ status: 200, contentType: "image/png", body: Buffer.from("") }));
+    await page.route("**/create-qr-code/**", (route) => {
+      failures.push(`unexpected external QR request: ${route.request().url()}`);
+      return route.abort();
+    });
     await page.goto(`${baseURL}/#matrix`, { waitUntil: "domcontentloaded" });
     await page.waitForTimeout(500);
     if (viewport === 390) {
@@ -522,6 +522,10 @@ try {
     await page.waitForTimeout(100);
     const appModalOpen = await page.locator("#mobile-app-modal").evaluate((el) => el.classList.contains("open"));
     if (!appModalOpen) failures.push(`${viewport}px: mobile app modal did not open`);
+    const appQrSrc = await page.locator("#app-qr-img").getAttribute("src");
+    if (!appQrSrc || !appQrSrc.startsWith("data:image/svg+xml")) {
+      failures.push(`${viewport}px: expected local SVG data URL QR code, got ${String(appQrSrc).slice(0, 60)}`);
+    }
     await page.locator('[data-action="closeMobileAppModal"]').first().click();
     await page.waitForTimeout(80);
 

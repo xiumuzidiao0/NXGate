@@ -93,13 +93,15 @@ type GitHubReleaseInfo struct {
 	PublishedAt string `json:"published_at"`
 }
 
+var fetchLatestReleaseFn = FetchLatestRelease
+
 func (s *Server) handleCheckUpdate(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
 
-	info, err := FetchLatestRelease(ctx)
+	info, err := fetchLatestReleaseFn(ctx)
 	if err != nil {
 		w.WriteHeader(http.StatusOK)
 		_ = json.NewEncoder(w).Encode(CheckUpdateResponse{
@@ -165,7 +167,7 @@ func (s *Server) handleTriggerUpdate(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 
 	setUpdateStatus(true, "正在获取最新版本信息...", "", "")
-	info, err := FetchLatestRelease(ctx)
+	info, err := fetchLatestReleaseFn(ctx)
 	if err != nil {
 		setUpdateStatus(false, "获取版本失败", "", err.Error())
 		w.WriteHeader(http.StatusInternalServerError)
@@ -219,13 +221,9 @@ func (s *Server) handleTriggerUpdate(w http.ResponseWriter, r *http.Request) {
 		time.Sleep(1200 * time.Millisecond)
 		if runtime.GOOS == "linux" {
 			if _, err := exec.LookPath("systemctl"); err == nil {
-				if exec.Command("systemctl", "restart", "nxgate").Run() != nil {
-					_ = exec.Command("systemctl", "restart", "aimilivpn").Run()
-				}
+				_ = exec.Command("systemctl", "restart", "nxgate").Run()
 			} else if _, err := exec.LookPath("rc-service"); err == nil {
-				if exec.Command("rc-service", "nxgate", "restart").Run() != nil {
-					_ = exec.Command("rc-service", "aimilivpn", "restart").Run()
-				}
+				_ = exec.Command("rc-service", "nxgate", "restart").Run()
 			}
 		}
 	}()
@@ -417,13 +415,8 @@ func PerformSelfUpdate(ctx context.Context, targetVer string) error {
 	}
 	_ = os.Chmod(targetBin, 0755)
 
-	// 7. Update auxiliary files if /opt/nxgate or /opt/aimilivpn exists
+	// 7. Update auxiliary files if /opt/nxgate exists
 	installDir := "/opt/nxgate"
-	if fi, err := os.Stat("/opt/nxgate"); err != nil || !fi.IsDir() {
-		if fi2, err2 := os.Stat("/opt/aimilivpn"); err2 == nil && fi2.IsDir() {
-			installDir = "/opt/aimilivpn"
-		}
-	}
 	if fi, err := os.Stat(installDir); err == nil && fi.IsDir() {
 		_ = os.WriteFile(filepath.Join(installDir, "VERSION"), []byte(targetVer+"\n"), 0644)
 
@@ -431,8 +424,11 @@ func PerformSelfUpdate(ctx context.Context, targetVer string) error {
 		go func() {
 			scriptCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 			defer cancel()
-			if data, err := downloadHTTPText(scriptCtx, "https://raw.githubusercontent.com/xiumuzidiao0/NXGate/main/install.sh"); err == nil && len(data) > 0 {
-				_ = os.WriteFile(filepath.Join(installDir, "install.sh"), []byte(data), 0755)
+			for _, u := range githubCandidateURLs("https://raw.githubusercontent.com/xiumuzidiao0/NXGate/main/install.sh") {
+				if data, err := downloadHTTPText(scriptCtx, u); err == nil && strings.HasPrefix(data, "#!/") && len(data) > 1024 {
+					_ = os.WriteFile(filepath.Join(installDir, "install.sh"), []byte(data), 0755)
+					return
+				}
 			}
 		}()
 	}
@@ -448,11 +444,7 @@ func resolveBinaryDestination() string {
 	if fi, err := os.Stat("/opt/nxgate"); err == nil && fi.IsDir() {
 		return "/opt/nxgate/nxgate"
 	}
-	// 2. If legacy production directory /opt/aimilivpn exists, target it
-	if fi, err := os.Stat("/opt/aimilivpn"); err == nil && fi.IsDir() {
-		return "/opt/aimilivpn/aimilivpn"
-	}
-	// 3. Otherwise use the currently running executable location, resolving any symlinks
+	// 2. Otherwise use the currently running executable location, resolving any symlinks
 	execPath, err := os.Executable()
 	if err == nil && execPath != "" {
 		if realPath, err := filepath.EvalSymlinks(execPath); err == nil && realPath != "" {
@@ -542,7 +534,7 @@ func downloadHTTPText(ctx context.Context, targetURL string) (string, error) {
 		return "", fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
 
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 128*1024))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 256*1024))
 	if err != nil {
 		return "", err
 	}

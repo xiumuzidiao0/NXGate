@@ -58,7 +58,7 @@ func TestServerAPI(t *testing.T) {
 		t.Fatalf("expected metrics status 200, got %d", wMetrics.Code)
 	}
 	metricsBody := wMetrics.Body.String()
-	if !strings.Contains(metricsBody, "aimili_traffic_upload_bytes_total") {
+	if !strings.Contains(metricsBody, "nxgate_traffic_upload_bytes_total") {
 		t.Fatalf("metrics body missing upload counter: %s", metricsBody)
 	}
 
@@ -275,7 +275,7 @@ func TestSecretPathStealth404(t *testing.T) {
 		t.Fatalf("expected 404 for unauthenticated root scanner, got %d", wRoot.Code)
 	}
 
-	// 2. Unauthenticated scanner probing direct /api/status -> stealth 404 (zero leak of AimiliVPN)
+	// 2. Unauthenticated scanner probing direct /api/status -> stealth 404 (zero leak of NXGate)
 	reqAPI := httptest.NewRequest("GET", "/api/status", nil)
 	wAPI := httptest.NewRecorder()
 	handler.ServeHTTP(wAPI, reqAPI)

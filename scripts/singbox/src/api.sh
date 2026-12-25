@@ -1,7 +1,7 @@
 #!/bin/bash
 
 # sing-box external control API module
-# Designed for seamless integration with AimiliVPN & external management consoles
+# Designed for seamless integration with NXGate & external management consoles
 # Returns standard JSON outputs for all programmatic operations
 
 api_err() {
@@ -45,7 +45,7 @@ api_node_to_json() {
             get_ip
             is_addr="$ip"
             [[ "$ip" =~ : ]] && is_addr="[$ip]"
-            is_url="anytls://$password@$is_addr:$port?insecure=1&allowInsecure=1#233boy-anytls-$is_addr"
+            is_url="anytls://$password@$is_addr:$port?insecure=1&allowInsecure=1#nxgate-anytls-$is_addr"
         fi
     fi
     if [[ "$is_addr" == "auto" || -z "$is_addr" ]]; then
@@ -948,7 +948,7 @@ api_main() {
         ;;
     help | --help | -h)
         cat <<EOF
-AimiliVPN & sing-box 对外控制 API 接口:
+NXGate & sing-box 对外控制 API 接口:
 用法: $is_core api <action> [args...]
 
 可用指令:
@@ -957,7 +957,7 @@ AimiliVPN & sing-box 对外控制 API 接口:
    api add <proto> [port] [id] [sni] [outbound]
                                         无交互快速创建入站节点 (默认 auto 参数)
                                         示例: $is_core api add reality auto auto auto 127.0.0.1:7928
-   api outbound <name|all> <outbound>   将现有节点链式绑定至 AimiliVPN 本地代理
+   api outbound <name|all> <outbound>   将现有节点链式绑定至 NXGate 本地代理
                                         示例: $is_core api outbound all 127.0.0.1:7928
                                         恢复直连: $is_core api outbound all direct
    api del <name|all>                   删除指定节点或全部节点

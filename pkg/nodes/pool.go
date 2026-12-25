@@ -560,7 +560,7 @@ func (np *NodePool) RecordSuccess(nodeID string) {
 		n.ProbeStatus = "connected"
 	}
 	if np.blacklist != nil {
-		np.blacklist.Reset(nodeID)
+		np.blacklist.Remove(nodeID)
 	}
 	np.rebuildCandidatesLocked()
 }
@@ -875,7 +875,7 @@ func (np *NodePool) PreWarmSSTPPorts(ctx context.Context, nodes []*Node) {
 			}
 			defer func() { <-sem }()
 
-			ports := sstp.ResolveCandidatePorts(target.Port, target.Proto)
+			ports := sstp.ResolveCandidatePorts(target.Port)
 			foundPort := sstp.DetectSSTPPort(ctx, target.IP, ports, 2*time.Second)
 			if foundPort > 0 {
 				np.mu.Lock()

@@ -369,7 +369,9 @@ func TestPortListener_RouteViaCustomProxy(t *testing.T) {
 	}
 
 	listener := NewPortListener(rule, &config.Config{ProxyHost: "127.0.0.1", ProxyMaxConnections: 100}, nil)
-	listener.SetCustomProxyManager(mgr)
+	reg := NewEgressRegistry()
+	reg.Register(NewCustomProxyProvider(mgr))
+	listener.SetEgressRegistry(reg)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

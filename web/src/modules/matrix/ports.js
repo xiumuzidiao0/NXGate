@@ -135,9 +135,7 @@ export function editPortRule(port) {
     document.getElementById('rule-port').disabled = true;
     selectPolicy(rule.policy || 'round_robin');
     document.getElementById('rule-interval').value = rule.interval_seconds || 300;
-    let aMode = rule.auth_mode || 'random';
-    if (aMode === 'default_web') aMode = 'random';
-    selectAuthMode(aMode);
+    selectAuthMode(rule.auth_mode || 'random');
     document.getElementById('rule-auth-user').value = rule.auth_user || '';
     document.getElementById('rule-auth-pass').value = rule.auth_pass || '';
     renderTunnelCheckboxes(rule.bound_tunnel_ids || [], rule.bound_group_ids || []);
@@ -159,12 +157,11 @@ export function selectPolicy(pol) {
 }
 
 export function selectAuthMode(mode) {
-    if (mode === 'default_web') mode = 'random';
     document.getElementById('rule-auth-mode').value = mode;
-    ['random', 'default_web', 'none', 'custom'].forEach(m => {
+    ['random', 'none', 'custom'].forEach(m => {
         const el = document.getElementById('card-auth-' + m);
         if (el) {
-            if (m === mode || (mode === 'random' && m === 'default_web')) el.classList.add('selected');
+            if (m === mode) el.classList.add('selected');
             else el.classList.remove('selected');
         }
     });

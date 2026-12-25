@@ -1,6 +1,7 @@
 import { appState } from '../../state.js';
 import { getLanguage, localize, tAlert } from '../../i18n-runtime.js';
 import { alert, copyText, sanitizeShareURL, sanitizeSubURL, showToast } from '../../utils.js';
+import { buildQRCodeDataURL } from '../../qr.js';
 import { fetchSingBoxOverview } from './nodes.js';
 
 export function formatSubHostStatus(effectiveHost, source, detectedHost = '') {
@@ -108,7 +109,7 @@ export function showNodeQRCode(url, title) {
     document.getElementById('sb-qr-title').innerText = title || localize('客户端配置链接与二维码', 'Client configuration URL and QR code');
     document.getElementById('sb-qr-url-text').value = url;
     const qrImg = document.getElementById('sb-qr-img');
-    qrImg.src = `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(url)}`;
+    qrImg.src = buildQRCodeDataURL(url);
     document.getElementById('singbox-qr-modal').classList.add('open');
 }
 

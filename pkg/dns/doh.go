@@ -21,7 +21,6 @@ const (
 
 	TypeA    = "A"    // 1
 	TypeAAAA = "AAAA" // 28
-	TypeTXT  = "TXT"  // 16
 
 	MaxCacheTTL          = 3600 * time.Second
 	DefaultCacheCapacity = 1024
@@ -292,11 +291,6 @@ func (r *DualEngineResolver) LookupIPv4(ctx context.Context, host string) ([]net
 	return ipv4s, nil
 }
 
-func (r *DualEngineResolver) saveCache(host string, ips []net.IP, ttl time.Duration) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.saveCacheLocked(host, ips, ttl)
-}
 func (r *DualEngineResolver) saveCacheLocked(host string, ips []net.IP, ttl time.Duration) {
 	// Never extend authoritative TTLs, and do not negative-cache failures.
 	if ttl <= 0 || len(ips) == 0 {

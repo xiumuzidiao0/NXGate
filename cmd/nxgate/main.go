@@ -96,9 +96,6 @@ func main() {
 		dynamicGroupMgr.EnqueueGroupEvaluation(g.ID)
 		return true
 	})
-	vpnMgr.SetAutoRotateGuard(func() bool {
-		return enabledSystemPrimaryGroup(dynamicGroupMgr) != nil
-	})
 	notifier := notify.NewTelegramNotifier(cfg)
 	webServer := server.NewServer(cfg, nodePool, vpnMgr, tunnelPool, dynamicGroupMgr, portMgr, notifier)
 
@@ -115,9 +112,8 @@ func main() {
 		}
 	}()
 
-	// 3. Start VPN Health Checker, Auto Rotator, and Dynamic Groups Evaluator
+	// 3. Start VPN Health Checker and Dynamic Groups Evaluator
 	vpnMgr.StartHealthChecker(ctx)
-	vpnMgr.StartAutoRotator(ctx)
 	dynamicGroupMgr.StartEvaluationLoop(ctx)
 
 	// 4. Start Telegram Bot Polling & Alerting

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"aimili-vpngate-go/pkg/stats"
+	"aimili-vpngate-go/pkg/storage"
 )
 
 type BlacklistEntry struct {
@@ -103,11 +104,7 @@ func (bm *BlacklistManager) saveLocked() {
 	if err != nil {
 		return
 	}
-	tmpFile := bm.filePath + ".tmp"
-	if err := os.WriteFile(tmpFile, data, 0600); err == nil {
-		_ = os.Chmod(tmpFile, 0600)
-		_ = os.Rename(tmpFile, bm.filePath)
-	}
+	_ = storage.WriteFileAtomic(bm.filePath, data, 0600)
 }
 
 func (bm *BlacklistManager) IsBlacklisted(nodeID string) bool {
@@ -257,15 +254,6 @@ func (bm *BlacklistManager) Mark(node *Node, reason string, baseDuration time.Du
 		Level:     level,
 	}
 
-	bm.saveLocked()
-}
-
-func (bm *BlacklistManager) Reset(nodeID string) {
-	bm.mu.Lock()
-	defer bm.mu.Unlock()
-
-	delete(bm.entries, nodeID)
-	bm.rebuildCidrRulesLocked()
 	bm.saveLocked()
 }
 

@@ -49,10 +49,22 @@ func TestThroughputResultString(t *testing.T) {
 			result: ThroughputResult{
 				Passed:         false,
 				BytesPerSecond: 30 * 1024, // 30 KB/s (below threshold)
+				MinBytesPerSec: 70 * 1024,
 				BytesRead:      150 * 1024,
 				Duration:       5 * time.Second,
 			},
 			want: "FAILED (30.0 KB/s < 70 KB/s)",
+		},
+		{
+			name: "failed result custom threshold",
+			result: ThroughputResult{
+				Passed:         false,
+				BytesPerSecond: 30 * 1024,
+				MinBytesPerSec: 50 * 1024,
+				BytesRead:      150 * 1024,
+				Duration:       5 * time.Second,
+			},
+			want: "FAILED (30.0 KB/s < 50 KB/s)",
 		},
 	}
 

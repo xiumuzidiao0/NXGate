@@ -23,7 +23,7 @@ type PortRule struct {
 	BoundCustomProxyIDs []string   `json:"bound_custom_proxy_ids,omitempty"` // Custom external proxy IDs
 	Policy              PortPolicy `json:"policy"`
 	IntervalSeconds     int        `json:"interval_seconds"`
-	AuthMode            string     `json:"auth_mode"` // "random", "custom", "none" (legacy "default_web")
+	AuthMode            string     `json:"auth_mode"` // "random", "custom", "none"
 	AuthUser            string     `json:"auth_user"`
 	AuthPass            string     `json:"auth_pass"`
 }
@@ -33,7 +33,6 @@ type PortListener struct {
 	cfg                *config.Config
 	host               string
 	scheduler          TunnelSelector
-	customProxyMgr     *CustomProxyManager
 	egressRegistry     *EgressRegistry
 	customRRCounter    atomic.Uint64
 	userlandDialer     func(ctx context.Context, network, addr string) (net.Conn, error)
@@ -65,10 +64,6 @@ func NewPortListener(rule PortRule, cfg *config.Config, scheduler TunnelSelector
 	}
 }
 
-func (l *PortListener) SetCustomProxyManager(m *CustomProxyManager) {
-	l.customProxyMgr = m
-}
-
 func (l *PortListener) SetEgressRegistry(r *EgressRegistry) {
 	l.egressRegistry = r
 }
@@ -97,7 +92,7 @@ func (l *PortListener) getAuthenticator() *Authenticator {
 		}
 		return a
 	}
-	// "random" (and legacy "default_web"): use independent persistent random proxy credentials
+	// "random": use independent persistent random proxy credentials
 	user, pass := l.cfg.GetProxyCredentials()
 	return NewAuthenticator(user, pass)
 }
@@ -206,16 +201,8 @@ func (l *PortListener) dispatch(client net.Conn) {
 	var selectedTun *tunnel.Tunnel
 
 	// 1. Check if this port rule is bound to custom proxies via unified EgressRegistry
-	if len(l.rule.BoundCustomProxyIDs) > 0 {
-		var candidates []EgressEndpoint
-		if l.egressRegistry != nil {
-			candidates = l.egressRegistry.ResolveByIDs("custom_proxy", l.rule.BoundCustomProxyIDs)
-		} else if l.customProxyMgr != nil {
-			tmpReg := NewEgressRegistry()
-			tmpReg.Register(NewCustomProxyProvider(l.customProxyMgr))
-			candidates = tmpReg.ResolveByIDs("custom_proxy", l.rule.BoundCustomProxyIDs)
-		}
-		if len(candidates) > 0 {
+	if len(l.rule.BoundCustomProxyIDs) > 0 && l.egressRegistry != nil {
+		if candidates := l.egressRegistry.ResolveByIDs("custom_proxy", l.rule.BoundCustomProxyIDs); len(candidates) > 0 {
 			ordered := OrderEndpoints(candidates, l.rule.Policy, &l.customRRCounter)
 			dialer = DialEndpointsWithFailover(ordered, 3)
 		}

@@ -923,13 +923,6 @@ class ApiClient {
             executeCall(profile, "/api/settings").use { resp ->
                 if (!resp.isSuccessful) return@withContext Result.failure(Exception("HTTP ${resp.code}: ${resp.message}"))
                 val obj = JSONObject(resp.body?.string() ?: "{}")
-                val countriesArr = obj.optJSONArray("discovery_countries")
-                val countries = mutableListOf<String>()
-                if (countriesArr != null) {
-                    for (i in 0 until countriesArr.length()) {
-                        countries.add(countriesArr.optString(i))
-                    }
-                }
                 val settings = ServerSettingsDTO(
                     uiPort = obj.optInt("ui_port", 8787),
                     uiPath = obj.optString("ui_path", ""),
@@ -946,9 +939,6 @@ class ApiClient {
                     nodeStoreMaxSize = obj.optInt("node_store_max_size", 600),
                     nodeMinPerCountry = obj.optInt("node_min_per_country", 3),
                     nodeMajorCountryCap = obj.optInt("node_major_country_cap", 40),
-                    autoRotateMinutes = obj.optInt("auto_rotate_minutes", 0),
-                    autoRotateIPType = obj.optString("auto_rotate_ip_type", ""),
-                    discoveryCountries = countries,
                     telegramBotToken = obj.optString("telegram_bot_token", ""),
                     telegramChatID = obj.optString("telegram_chat_id", "")
                 )
@@ -980,9 +970,6 @@ class ApiClient {
                 put("node_store_max_size", settings.nodeStoreMaxSize)
                 put("node_min_per_country", settings.nodeMinPerCountry)
                 put("node_major_country_cap", settings.nodeMajorCountryCap)
-                put("auto_rotate_minutes", settings.autoRotateMinutes)
-                put("auto_rotate_ip_type", settings.autoRotateIPType)
-                put("discovery_countries", JSONArray(settings.discoveryCountries))
                 put("telegram_bot_token", settings.telegramBotToken)
                 put("telegram_chat_id", settings.telegramChatID)
             }

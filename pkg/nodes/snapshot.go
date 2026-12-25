@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"aimili-vpngate-go/pkg/storage"
 )
 
 type SnapshotMeta struct {
@@ -47,23 +49,10 @@ func (sm *SnapshotManager) Save(data []byte, source string, rowCount int) error 
 		return err
 	}
 
-	tmpData := sm.cachePath + ".tmp"
-	if err := os.WriteFile(tmpData, data, 0600); err != nil {
+	if err := storage.WriteFileAtomic(sm.cachePath, data, 0600); err != nil {
 		return err
 	}
-	_ = os.Chmod(tmpData, 0600)
-	if err := os.Rename(tmpData, sm.cachePath); err != nil {
-		return err
-	}
-
-	tmpMeta := sm.metaPath + ".tmp"
-	if err := os.WriteFile(tmpMeta, metaBytes, 0600); err != nil {
-		return err
-	}
-	_ = os.Chmod(tmpMeta, 0600)
-	_ = os.Rename(tmpMeta, sm.metaPath)
-
-	return nil
+	return storage.WriteFileAtomic(sm.metaPath, metaBytes, 0600)
 }
 
 func (sm *SnapshotManager) Load() ([]byte, *SnapshotMeta, error) {
@@ -82,7 +71,6 @@ func (sm *SnapshotManager) Load() ([]byte, *SnapshotMeta, error) {
 		"mirror/vpngate.csv.gz",
 		"/opt/nxgate/mirror/vpngate.csv",
 		"/opt/nxgate/mirror/vpngate.csv.gz",
-		"/opt/aimilivpn/mirror/vpngate.csv",
 		"../mirror/vpngate.csv",
 	}
 	for _, p := range fallbackPaths {

@@ -11,6 +11,7 @@ import (
 
 	"aimili-vpngate-go/pkg/config"
 	"aimili-vpngate-go/pkg/stats"
+	"aimili-vpngate-go/pkg/storage"
 	"aimili-vpngate-go/pkg/tunnel"
 )
 
@@ -89,22 +90,7 @@ func (m *MultiPortManager) saveRulesLocked(rules []PortRule) error {
 	if err != nil {
 		return err
 	}
-	f, err := os.CreateTemp(filepath.Dir(m.rulesPath), ".port-rules-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(f.Name())
-	if _, err = f.Write(data); err == nil {
-		err = f.Sync()
-	}
-	closeErr := f.Close()
-	if err != nil {
-		return err
-	}
-	if closeErr != nil {
-		return closeErr
-	}
-	return os.Rename(f.Name(), m.rulesPath)
+	return storage.WriteFileAtomic(m.rulesPath, data, 0600)
 }
 
 func (m *MultiPortManager) StartAll() {
@@ -132,9 +118,6 @@ func (m *MultiPortManager) startListenerLocked(rule PortRule) {
 	}
 
 	listener := NewPortListener(rule, m.cfg, m.scheduler)
-	if m.customProxyMgr != nil {
-		listener.SetCustomProxyManager(m.customProxyMgr)
-	}
 	if m.egressRegistry != nil {
 		listener.SetEgressRegistry(m.egressRegistry)
 	}

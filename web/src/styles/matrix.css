@@ -324,7 +324,7 @@
         /* Global Egress Topology Map */
         .map-card {
             margin-bottom: var(--space-4);
-            border-color: var(--border-soft);
+            border-color: var(--border-subtle);
             background: var(--surface-2);
         }
         .map-container-wrap {
@@ -334,7 +334,7 @@
             background: #09111d;
             border-radius: var(--radius-md);
             overflow: hidden;
-            transition: height var(--trans-normal), opacity var(--trans-normal);
+            transition: height var(--duration-base), opacity var(--duration-base);
         }
         .map-container-wrap.is-collapsed {
             height: 0;
@@ -430,7 +430,7 @@
         .leaflet-popup-content-wrapper {
             background: var(--surface-2) !important;
             color: var(--text-main) !important;
-            border: 1px solid var(--border-soft) !important;
+            border: 1px solid var(--border-subtle) !important;
             border-radius: var(--radius-md) !important;
             box-shadow: var(--shadow-lg) !important;
             backdrop-filter: blur(12px);
@@ -446,7 +446,7 @@
         }
         .leaflet-popup-tip {
             background: var(--surface-2) !important;
-            border: 1px solid var(--border-soft) !important;
+            border: 1px solid var(--border-subtle) !important;
         }
         .map-popup-header {
             display: flex;

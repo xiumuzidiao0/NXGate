@@ -100,7 +100,7 @@ BIN_PATH="${INSTALL_DIR}/nxgate"
 CONFIG_FILE="${INSTALL_DIR}/config.env"
 SERVICE_FILE="/etc/systemd/system/nxgate.service"
 GITHUB_REPO="https://github.com/xiumuzidiao0/NXGate.git"
-DEFAULT_VERSION="2.6.7.1"
+DEFAULT_VERSION="2.6.8"
 REQUIRED_GO_VERSION="1.26.12"
 
 get_app_version() {
@@ -194,20 +194,27 @@ download_release_binary() {
         local target_bin_name
         target_bin_name=$(basename "$u")
 
-        local checksum_url
+        local checksum_base
         if [[ "$u" == *"/latest/"* ]]; then
-            checksum_url="https://github.com/xiumuzidiao0/NXGate/releases/latest/download/SHA256SUMS.txt"
+            checksum_base="https://github.com/xiumuzidiao0/NXGate/releases/latest/download/SHA256SUMS.txt"
         else
-            checksum_url="https://github.com/xiumuzidiao0/NXGate/releases/download/v${DEFAULT_VERSION}/SHA256SUMS.txt"
+            checksum_base="https://github.com/xiumuzidiao0/NXGate/releases/download/v${DEFAULT_VERSION}/SHA256SUMS.txt"
         fi
 
-        local expected_hash
-        expected_hash=$(curl -sSL -f -m 20 "$checksum_url" 2>/dev/null | awk -v file="$target_bin_name" '{
-            gsub(/\r/, "");
-            f1=$1; f2=$2; sub(/^\*/, "", f2); sub(/^\.\//, "", f2);
-            if (f2 == file && length(f1) == 64) { print f1; exit }
-            if (f1 == file && length(f2) == 64) { print f2; exit }
-        }' | tr '[:upper:]' '[:lower:]')
+        local expected_hash=""
+        local checksum_urls=()
+        readarray -t checksum_urls < <(nxgate_github_urls "$checksum_base")
+        for cu in "${checksum_urls[@]}"; do
+            expected_hash=$(curl -sSL -f -m 20 "$cu" 2>/dev/null | awk -v file="$target_bin_name" '{
+                gsub(/\r/, "");
+                f1=$1; f2=$2; sub(/^\*/, "", f2); sub(/^\.\//, "", f2);
+                if (f2 == file && length(f1) == 64) { print f1; exit }
+                if (f1 == file && length(f2) == 64) { print f2; exit }
+            }' | tr '[:upper:]' '[:lower:]')
+            if [[ "$expected_hash" =~ ^[0-9a-fA-F]{64}$ ]]; then
+                break
+            fi
+        done
         if [[ ! "$expected_hash" =~ ^[0-9a-fA-F]{64}$ ]]; then
             echo -e "${YELLOW}  -> $(msg "无法获取可信 SHA256SUMS.txt，跳过该下载源" "Unable to fetch valid SHA256SUMS.txt; skipping source")${PLAIN}"
             continue
@@ -624,11 +631,11 @@ build_and_deploy() {
     mkdir -p "${INSTALL_DIR}/mirror"
     if [ ! -f "${INSTALL_DIR}/mirror/vpngate.csv" ] || [ ! -s "${INSTALL_DIR}/mirror/vpngate.csv" ]; then
         echo -e "  -> $(msg '正在下载初始节点快照镜像...' 'Downloading initial node snapshot mirror...')"
-        local mirror_csv_urls=(
-            "https://raw.githubusercontent.com/xiumuzidiao0/NXGate/data/mirror/vpngate.csv"
+        local mirror_csv_urls=()
+        readarray -t mirror_csv_urls < <(nxgate_github_urls "https://raw.githubusercontent.com/xiumuzidiao0/NXGate/data/mirror/vpngate.csv")
+        mirror_csv_urls+=(
             "https://fastly.jsdelivr.net/gh/xiumuzidiao0/NXGate@data/mirror/vpngate.csv"
             "https://cdn.jsdelivr.net/gh/xiumuzidiao0/NXGate@data/mirror/vpngate.csv"
-            "https://ghproxy.net/https://raw.githubusercontent.com/xiumuzidiao0/NXGate/data/mirror/vpngate.csv"
         )
         for m_url in "${mirror_csv_urls[@]}"; do
             if curl -sSL -f -m 10 "$m_url" -o "${INSTALL_DIR}/mirror/vpngate.csv" 2>/dev/null && [ -s "${INSTALL_DIR}/mirror/vpngate.csv" ]; then
@@ -642,16 +649,24 @@ build_and_deploy() {
         cp -f "${BASH_SOURCE[0]}" "${INSTALL_DIR}/install.sh"
     else
         echo -e "  -> $(msg '正在下载本地管理脚本至' 'Downloading management script to') ${INSTALL_DIR}/install.sh ..."
-        curl -sSL "https://raw.githubusercontent.com/xiumuzidiao0/NXGate/main/install.sh" -o "${INSTALL_DIR}/install.sh"
+        local inst_urls=()
+        readarray -t inst_urls < <(nxgate_github_urls "https://raw.githubusercontent.com/xiumuzidiao0/NXGate/main/install.sh")
+        for iu in "${inst_urls[@]}"; do
+            if curl -sSL -f -m 20 "$iu" -o "${INSTALL_DIR}/install.sh.tmp" 2>/dev/null && head -n1 "${INSTALL_DIR}/install.sh.tmp" | grep -q '^#!/' && [ -s "${INSTALL_DIR}/install.sh.tmp" ]; then
+                mv -f "${INSTALL_DIR}/install.sh.tmp" "${INSTALL_DIR}/install.sh"
+                break
+            fi
+            rm -f "${INSTALL_DIR}/install.sh.tmp"
+        done
     fi
     chmod +x "${INSTALL_DIR}/install.sh"
 
     register_shortcuts
 }
 
-# 7.4 注册全局快捷命令 (nx, nxgate, aimili)
+# 7.4 注册全局快捷命令 (nx, nxgate)
 register_shortcuts() {
-    rm -f /usr/bin/nxgate /usr/local/bin/nxgate /usr/bin/aimilivpn /usr/local/bin/aimilivpn /usr/bin/ml /usr/local/bin/ml /usr/bin/nx /usr/local/bin/nx
+    rm -f /usr/bin/nxgate /usr/local/bin/nxgate /usr/bin/aimili /usr/local/bin/aimili /usr/bin/aimilivpn /usr/local/bin/aimilivpn /usr/bin/ml /usr/local/bin/ml /usr/bin/nx /usr/local/bin/nx
 
     cat > /usr/bin/nx <<EOF
 #!/usr/bin/env bash
@@ -665,8 +680,6 @@ EOF
     cp -f /usr/bin/nx /usr/local/bin/nx 2>/dev/null || true
     cp -f /usr/bin/nx /usr/bin/nxgate 2>/dev/null || true
     cp -f /usr/bin/nx /usr/local/bin/nxgate 2>/dev/null || true
-    cp -f /usr/bin/nx /usr/bin/aimili 2>/dev/null || true
-    cp -f /usr/bin/nx /usr/local/bin/aimili 2>/dev/null || true
 }
 
 # 不接管主机 SSH、防火墙或策略路由。回环监听不需要公网放行。
@@ -1364,32 +1377,6 @@ do_install_singbox() {
         echo -e "  -> $(msg "发现用户主目录历史源码 (${HOME}/sing-box)，正在复制..." "Copying scripts from ${HOME}/sing-box...")"
         cp -rf "${HOME}/sing-box/"* /etc/sing-box/sh/
         scripts_installed=1
-    fi
-
-    # 策略 4: 从 NXGate 官方仓库源拉取内嵌管理脚本 (多 CDN 镜像容灾，针对旧二进制或极简部署环境)
-    if [ "$scripts_installed" = "0" ]; then
-        echo -e "  -> $(msg '尝试从 NXGate 官方代码库拉取工程管理脚本...' 'Fetching management scripts from NXGate repository...')"
-        local repo_tar="/tmp/nxgate_repo_$$.tar.gz"
-        local repo_urls=()
-        readarray -t repo_urls < <(nxgate_github_urls "https://github.com/xiumuzidiao0/NXGate/archive/refs/heads/main.tar.gz")
-        for ru in "${repo_urls[@]}"; do
-            echo -e "    • $(msg '尝试拉取源' 'Trying source'): ${ru} ..."
-            if curl -sSL -f -m 25 "$ru" -o "$repo_tar" 2>/dev/null && [ -s "$repo_tar" ]; then
-                local tmp_repo_dir="/tmp/nxgate_repo_dir_$$"
-                mkdir -p "$tmp_repo_dir"
-                if tar -zxf "$repo_tar" -C "$tmp_repo_dir" 2>/dev/null; then
-                    local found_src=$(find "$tmp_repo_dir" -type d -path "*/scripts/singbox/src" 2>/dev/null | head -n1)
-                    if [ -n "$found_src" ]; then
-                        local found_sb_dir="$(dirname "$found_src")"
-                        cp -rf "$found_sb_dir/"* /etc/sing-box/sh/
-                        scripts_installed=1
-                    fi
-                fi
-                rm -rf "$tmp_repo_dir" "$repo_tar"
-                [ "$scripts_installed" = "1" ] && break
-            fi
-        done
-        rm -f "$repo_tar"
     fi
 
     if [ "$scripts_installed" = "0" ] || [ ! -f "/etc/sing-box/sh/sing-box.sh" ]; then

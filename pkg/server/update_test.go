@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -53,7 +54,16 @@ func TestUpdateEndpointsLifecycle(t *testing.T) {
 		t.Fatalf("expected in_progress=false initially")
 	}
 
-	// 2. Test Check Update endpoint
+	// 2. Test Check Update endpoint (stubbed offline to avoid hitting api.github.com)
+	origFetch := fetchLatestReleaseFn
+	t.Cleanup(func() { fetchLatestReleaseFn = origFetch })
+	fetchLatestReleaseFn = func(ctx context.Context) (*GitHubReleaseInfo, error) {
+		return &GitHubReleaseInfo{
+			TagName: "v9.9.9",
+			Name:    "Mock Release",
+		}, nil
+	}
+
 	reqCheck := httptest.NewRequest(http.MethodGet, "/api/update/check", nil)
 	wCheck := httptest.NewRecorder()
 	s.handleCheckUpdate(wCheck, reqCheck)
@@ -64,6 +74,9 @@ func TestUpdateEndpointsLifecycle(t *testing.T) {
 	var checkResp CheckUpdateResponse
 	if err := json.Unmarshal(wCheck.Body.Bytes(), &checkResp); err != nil {
 		t.Fatalf("failed to decode check response: %v", err)
+	}
+	if !checkResp.OK || !checkResp.HasUpdate || checkResp.LatestVersion != "9.9.9" {
+		t.Fatalf("unexpected check response: %+v", checkResp)
 	}
 	if checkResp.CurrentVersion == "" {
 		t.Fatalf("current version should not be empty")

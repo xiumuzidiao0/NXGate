@@ -69,11 +69,15 @@ func (s *Server) handleExportBackup(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleImportBackup(w http.ResponseWriter, r *http.Request) {
-	var pkg GatewayBackupPackage
-	if err := json.NewDecoder(r.Body).Decode(&pkg); err != nil {
+	var raw struct {
+		GatewayBackupPackage
+		Settings json.RawMessage `json:"settings,omitempty"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&raw); err != nil {
 		s.writeError(w, http.StatusBadRequest, fmt.Sprintf("备份文件解析失败: %v", err))
 		return
 	}
+	pkg := raw.GatewayBackupPackage
 
 	restoredCount := 0
 	var restoreErrors []string
@@ -81,18 +85,30 @@ func (s *Server) handleImportBackup(w http.ResponseWriter, r *http.Request) {
 	// 1. Restore Settings if provided.
 	// Exported backups strip UIPassword; avoid applying an orphan UIUsername onto
 	// target instances (especially unauthenticated ones) when UIPassword is empty.
-	if pkg.Settings != nil {
-		settingsDTO := *pkg.Settings
-		if strings.TrimSpace(settingsDTO.UIPassword) == "" {
-			settingsDTO.UIUsername = ""
-		}
-		if err := s.cfg.UpdateSettings(settingsDTO); err == nil {
-			if s.singboxClient != nil {
-				s.singboxClient.SetServerAddr(s.cfg.GetSubHost())
-			}
-			restoredCount++
-		} else {
+	if len(raw.Settings) > 0 && string(raw.Settings) != "null" {
+		var settingsDTO config.SettingsDTO
+		if err := json.Unmarshal(raw.Settings, &settingsDTO); err != nil {
 			restoreErrors = append(restoreErrors, "settings: "+err.Error())
+		} else {
+			var rawFields map[string]json.RawMessage
+			_ = json.Unmarshal(raw.Settings, &rawFields)
+			present := make(map[string]bool, len(rawFields))
+			for k := range rawFields {
+				present[k] = true
+			}
+			if strings.TrimSpace(settingsDTO.UIPassword) == "" {
+				settingsDTO.UIUsername = ""
+				delete(present, "ui_username")
+				delete(present, "ui_password")
+			}
+			if err := s.cfg.UpdateSettingsWithPresence(settingsDTO, present, nil); err == nil {
+				if s.singboxClient != nil {
+					s.singboxClient.SetServerAddr(s.cfg.GetSubHost())
+				}
+				restoredCount++
+			} else {
+				restoreErrors = append(restoreErrors, "settings: "+err.Error())
+			}
 		}
 	}
 

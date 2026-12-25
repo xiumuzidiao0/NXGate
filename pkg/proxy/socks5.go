@@ -40,6 +40,31 @@ const (
 	repAtypNotSupport    = 0x08
 )
 
+func readSocks5UserPass(r io.Reader) (string, string, error) {
+	// RFC 1929: VER (0x01) | ULEN | UNAME | PLEN | PASSWD
+	authVer := make([]byte, 1)
+	if _, err := io.ReadFull(r, authVer); err != nil || authVer[0] != 0x01 {
+		return "", "", errors.New("invalid socks5 subnegotiation auth version")
+	}
+	uLenBuf := make([]byte, 1)
+	if _, err := io.ReadFull(r, uLenBuf); err != nil {
+		return "", "", err
+	}
+	username := make([]byte, int(uLenBuf[0]))
+	if _, err := io.ReadFull(r, username); err != nil {
+		return "", "", err
+	}
+	pLenBuf := make([]byte, 1)
+	if _, err := io.ReadFull(r, pLenBuf); err != nil {
+		return "", "", err
+	}
+	password := make([]byte, int(pLenBuf[0]))
+	if _, err := io.ReadFull(r, password); err != nil {
+		return "", "", err
+	}
+	return string(username), string(password), nil
+}
+
 func handleSocks5(client net.Conn, auth *Authenticator, devName string, tun *tunnel.Tunnel, dialer func(ctx context.Context, network, addr string) (net.Conn, error), userlandPacketConn ...func() (net.PacketConn, error)) error {
 	var uPacketConn func() (net.PacketConn, error)
 	if len(userlandPacketConn) > 0 {
@@ -86,34 +111,15 @@ func handleSocks5(client net.Conn, auth *Authenticator, devName string, tun *tun
 			return err
 		}
 
-		// RFC 1929: VER (0x01) | ULEN | UNAME | PLEN | PASSWD
-		authVer := make([]byte, 1)
-		if _, err := io.ReadFull(client, authVer); err != nil || authVer[0] != 0x01 {
-			_, _ = client.Write([]byte{0x01, 0x01})
-			return errors.New("invalid socks5 subnegotiation auth version")
-		}
-
-		uLenBuf := make([]byte, 1)
-		if _, err := io.ReadFull(client, uLenBuf); err != nil {
-			return err
-		}
-		uLen := int(uLenBuf[0])
-		username := make([]byte, uLen)
-		if _, err := io.ReadFull(client, username); err != nil {
+		username, password, err := readSocks5UserPass(client)
+		if err != nil {
+			if err.Error() == "invalid socks5 subnegotiation auth version" {
+				_, _ = client.Write([]byte{0x01, 0x01})
+			}
 			return err
 		}
 
-		pLenBuf := make([]byte, 1)
-		if _, err := io.ReadFull(client, pLenBuf); err != nil {
-			return err
-		}
-		pLen := int(pLenBuf[0])
-		password := make([]byte, pLen)
-		if _, err := io.ReadFull(client, password); err != nil {
-			return err
-		}
-
-		if !auth.Verify(string(username), string(password)) {
+		if !auth.Verify(username, password) {
 			_, _ = client.Write([]byte{0x01, 0x01}) // Status != 0 -> auth failure
 			return errors.New("socks5 user/password authentication failed")
 		}
@@ -130,25 +136,10 @@ func handleSocks5(client net.Conn, auth *Authenticator, devName string, tun *tun
 			if _, err := client.Write([]byte{socks5Version, authMethodUserPass}); err != nil {
 				return err
 			}
-			authVer := make([]byte, 1)
-			if _, err := io.ReadFull(client, authVer); err != nil || authVer[0] != 0x01 {
-				_, _ = client.Write([]byte{0x01, 0x01})
-				return errors.New("invalid socks5 subnegotiation auth version")
-			}
-			uLenBuf := make([]byte, 1)
-			if _, err := io.ReadFull(client, uLenBuf); err != nil {
-				return err
-			}
-			username := make([]byte, int(uLenBuf[0]))
-			if _, err := io.ReadFull(client, username); err != nil {
-				return err
-			}
-			pLenBuf := make([]byte, 1)
-			if _, err := io.ReadFull(client, pLenBuf); err != nil {
-				return err
-			}
-			password := make([]byte, int(pLenBuf[0]))
-			if _, err := io.ReadFull(client, password); err != nil {
+			if _, _, err := readSocks5UserPass(client); err != nil {
+				if err.Error() == "invalid socks5 subnegotiation auth version" {
+					_, _ = client.Write([]byte{0x01, 0x01})
+				}
 				return err
 			}
 			// Auth is disabled, always accept
@@ -182,18 +173,7 @@ func handleSocks5(client net.Conn, auth *Authenticator, devName string, tun *tun
 		targetAddr := net.JoinHostPort(targetHost, strconv.Itoa(int(targetPort)))
 
 		// 3. Connect to upstream via selected tunnel devName or custom dialer
-		var upstream net.Conn
-		if dialer != nil {
-			dialCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			upstream, err = dialer(dialCtx, "tcp", targetAddr)
-			cancel()
-		} else if tun != nil && tun.Dialer != nil {
-			dialCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			upstream, err = tun.Dialer(dialCtx, "tcp", targetAddr)
-			cancel()
-		} else {
-			upstream, err = dialUpstream(targetAddr, devName, 10*time.Second)
-		}
+		upstream, err := dialProxyUpstream(targetAddr, devName, tun, dialer)
 		if err != nil {
 			if tun != nil {
 				tun.RecordFailure()

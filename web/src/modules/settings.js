@@ -6,6 +6,7 @@ import { fetchNodes } from './nodes.js';
 import { fetchSingBoxOverview } from './singbox/nodes.js';
 import { formatSubHostStatus } from './singbox/subscription.js';
 import { fetchStatus } from '../transport.js';
+import { buildQRCodeDataURL } from '../qr.js';
 import { alert, escapeHtml, showToast } from '../utils.js';
 
 function setSelectNumericValue(id, value, fallbackValue) {
@@ -361,7 +362,7 @@ export function renderAppProfileQRCode() {
 
     const qrImg = document.getElementById('app-qr-img');
     if (qrImg) {
-        qrImg.src = `https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=${encodeURIComponent(uri)}`;
+        qrImg.src = buildQRCodeDataURL(uri);
     }
 }
 

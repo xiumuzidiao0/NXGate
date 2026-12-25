@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+
+	"aimili-vpngate-go/pkg/storage"
 )
 
 type FavoritesManager struct {
@@ -52,11 +54,7 @@ func (fm *FavoritesManager) saveLocked() {
 		return
 	}
 
-	tmp := fm.filePath + ".tmp"
-	if err := os.WriteFile(tmp, data, 0600); err == nil {
-		_ = os.Chmod(tmp, 0600)
-		_ = os.Rename(tmp, fm.filePath)
-	}
+	_ = storage.WriteFileAtomic(fm.filePath, data, 0600)
 }
 
 func (fm *FavoritesManager) IsFavorite(nodeID string) bool {

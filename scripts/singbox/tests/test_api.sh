@@ -68,7 +68,7 @@ assert_ok() {
 # 1. Test api help
 echo -e "\n--- 1. 测试 API 帮助指令 ---"
 help_out=$($SINGBOX_CMD api help)
-if [[ "$help_out" =~ "AimiliVPN & sing-box 对外控制 API 接口" ]]; then
+if [[ "$help_out" =~ "NXGate & sing-box 对外控制 API 接口" ]]; then
     echo -e " \e[32m[PASS]\e[0m api help 正常输出"
     (( ++pass_count ))
 else

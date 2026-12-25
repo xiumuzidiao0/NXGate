@@ -130,10 +130,10 @@ func TestTieredFailureDegradationAndQuarantine(t *testing.T) {
 		t.Fatalf("expected active blacklist count to be 1 for quarantined node, got %d", bm.Count())
 	}
 
-	// 4. Reset on success
-	bm.Reset(testNode.ID)
+	// 4. Remove on success
+	bm.Remove(testNode.ID)
 	if bm.IsBlacklisted(testNode.ID) {
-		t.Fatalf("expected node to be unblocked after Reset on success")
+		t.Fatalf("expected node to be unblocked after Remove on success")
 	}
 
 	// 5. Severe Auth Failure -> Immediate Level 3 Hard Blacklist!

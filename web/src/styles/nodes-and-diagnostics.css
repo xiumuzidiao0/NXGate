@@ -167,7 +167,7 @@
         .group-diag-title {
             font-size: 12px;
             font-weight: 600;
-            color: var(--text-strong, var(--text));
+            color: var(--text-main);
             margin-bottom: 6px;
             word-break: break-word;
         }
@@ -192,7 +192,7 @@
             white-space: nowrap;
         }
         .group-diag-step strong {
-            color: var(--text-strong, var(--text));
+            color: var(--text-main);
         }
         .group-diag-step.is-zero {
             border-color: rgba(239, 68, 68, 0.5);

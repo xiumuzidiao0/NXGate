@@ -49,14 +49,6 @@ func TestUpdateSettingsRejectsEnvInjection(t *testing.T) {
 			name: "AgePublicKey injection",
 			dto:  SettingsDTO{AgePublicKey: "age1xyz\nEVIL=1"},
 		},
-		{
-			name: "AutoRotateIPType injection",
-			dto:  SettingsDTO{AutoRotateIPType: "all\nEVIL=1"},
-		},
-		{
-			name: "DiscoveryCountries injection",
-			dto:  SettingsDTO{DiscoveryCountries: []string{"JP", "US\nEVIL=1"}},
-		},
 	}
 
 	for _, tc := range badCases {

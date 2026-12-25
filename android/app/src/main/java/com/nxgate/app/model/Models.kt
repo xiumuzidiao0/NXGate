@@ -211,12 +211,6 @@ data class TunnelItem(
     val isMaster: Boolean
         get() = devIndex == 0 || devName == "tun0" || id == "primary-userland"
 
-    val modeBadge: String
-        get() = if (isUserland || devName.startsWith("sstp")) "[免TUN]" else "[内核TUN]"
-
-    val title: String
-        get() = "$devName $modeBadge ${if (isMaster) "(系统主网关出口)" else "(并发独立出口)"} • 延迟${if (latencyMs > 0) "${latencyMs}ms" else "就绪"}"
-
     val subtitle: String
         get() {
             val c = if (country.isNotEmpty()) "$country 出口 " else ""
@@ -398,36 +392,6 @@ data class NodeCandidate(
 
     val speedMbStr: String
         get() = "%.1f Mb/s".format(speedBps / 1000000.0)
-
-    val ipTypeDisplay: String
-        get() = when {
-            isResidential || ipType == "residential" -> "原生家宽"
-            isHosting || ipType == "hosting" || ipType == "datacenter" -> "机房托管"
-            else -> "普通网络"
-        }
-
-    val riskDisplay: String
-        get() = if (riskScore >= 0) "评分: %.1f (${riskLabel.ifEmpty { riskLevel }})".format(riskScore) else "待评"
-
-    val sstpDisplay: String
-        get() = if (sstpPort > 0) " [免TUN: $sstpPort]" else ""
-
-    val unlockDisplay: String
-        get() {
-            val aiOk = openai == "unlocked" && claude == "unlocked" && gemini == "unlocked"
-            return if (aiOk && netflix == "unlocked") {
-                "智能服务与流媒体全通过"
-            } else if (aiOk) {
-                "三大智能服务全通过"
-            } else if (openai == "unlocked") {
-                "通义与双子通过，克劳德阻断"
-            } else {
-                "部分受阻"
-            }
-        }
-
-    val description: String
-        get() = "运营商：${isp.ifEmpty { "骨干运营商" }}，信誉评分 $score\n属性：$ipTypeDisplay$sstpDisplay，风险：$riskDisplay，速度 $speedMbStr\n实测解锁：$unlockDisplay"
 }
 
 data class BlacklistRecord(
@@ -495,9 +459,6 @@ data class ServerSettingsDTO(
     val nodeStoreMaxSize: Int = 600,
     val nodeMinPerCountry: Int = 3,
     val nodeMajorCountryCap: Int = 40,
-    val autoRotateMinutes: Int = 0,
-    val autoRotateIPType: String = "",
-    val discoveryCountries: List<String> = emptyList(),
     val telegramBotToken: String = "",
     val telegramChatID: String = ""
 )

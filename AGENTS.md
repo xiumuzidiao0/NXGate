@@ -26,7 +26,7 @@ Any change to tunnel lifecycle, health probing, blacklisting, failover, node ded
 
 - **No narrow hardcoded backend enums**: UI selectors for dynamic backend pools (countries, active tunnels, dynamic groups, sing-box outbounds) must dynamically merge live API data (`/api/nodes`, `/api/tunnels`, `/api/tunnel-groups`, etc.) with fallback presets and `Intl.DisplayNames` (Web) / `java.util.Locale` (Android) instead of short hardcoded lists.
 - **Explicit empty/disabled config semantics**: When supporting disabling features via empty config (e.g., `UI_PATH=""`, disabled UI auth), trace the full chain: environment parsing -> file persistence/reload -> WebUI form serialization & post-save redirect URL.
-- **WebUI bundle parity**: Every edit under `web/src/**` requires rebuilding `web/dist/app.js` with `npm --prefix web run build` before committing or testing Go embed outputs.
+- **WebUI bundle parity**: Every edit under `web/src/**` requires rebuilding `web/dist/app.js` and `web/dist/styles.css` with `npm --prefix web run build` before committing or testing Go embed outputs.
 - **Bilingual i18n parity**: Keep `web/src/i18n.js` (`zh` and `en`), `web/dist/index.html` (`data-i18n*`), and Android `AppStrings.kt` / `LocalizedDescriptions.kt` synchronized, and verify via `npm --prefix web run test:i18n` and Android unit tests.
 
 ---

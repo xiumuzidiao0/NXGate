@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"aimili-vpngate-go/pkg/storage"
 )
 
 var ErrInvalidSettings = errors.New("invalid settings")
@@ -69,11 +71,6 @@ type Config struct {
 	NodeStoreMaxSize    int
 	NodeMinPerCountry   int
 	NodeMajorCountryCap int
-	DiscoveryCountries  []string
-
-	// 自动轮换策略
-	AutoRotateMinutes int    // 0 = 禁用, > 0 轮换周期分钟
-	AutoRotateIPType  string // all / residential / hosting
 
 	// Telegram 机器人告警与远程交互
 	TelegramBotToken string
@@ -105,9 +102,6 @@ type SettingsDTO struct {
 	NodeStoreMaxSize          *int     `json:"node_store_max_size,omitempty"`
 	NodeMinPerCountry         *int     `json:"node_min_per_country,omitempty"`
 	NodeMajorCountryCap       *int     `json:"node_major_country_cap,omitempty"`
-	AutoRotateMinutes         int      `json:"auto_rotate_minutes"`
-	AutoRotateIPType          string   `json:"auto_rotate_ip_type"`
-	DiscoveryCountries        []string `json:"discovery_countries"`
 	TelegramBotToken          string   `json:"telegram_bot_token"`
 	TelegramChatID            string   `json:"telegram_chat_id"`
 }
@@ -302,17 +296,6 @@ func LoadConfig() *Config {
 		}
 	}
 
-	countriesRaw := getEnv("DISCOVERY_COUNTRIES", "")
-	var countries []string
-	if countriesRaw != "" {
-		for _, c := range strings.Split(countriesRaw, ",") {
-			c = strings.ToUpper(strings.TrimSpace(c))
-			if len(c) == 2 {
-				countries = append(countries, c)
-			}
-		}
-	}
-
 	proxyUser := getEnv("LOCAL_PROXY_USER", "", "PROXY_USER")
 	proxyPass := getEnv("LOCAL_PROXY_PASS", "", "PROXY_PASS")
 	proxyAuthFile := filepath.Join(dataDir, "proxy_auth.txt")
@@ -373,10 +356,6 @@ func LoadConfig() *Config {
 		NodeStoreMaxSize:    getEnvLimit("NODE_STORE_MAX_SIZE", DefaultNodeStoreMaxSize, MinNodeStoreMaxSize, MaxNodeStoreMaxSize),
 		NodeMinPerCountry:   getEnvInt("NODE_MIN_PER_COUNTRY", DefaultNodeMinPerCountry, 0, MaxNodeMinPerCountry),
 		NodeMajorCountryCap: getEnvInt("NODE_MAJOR_COUNTRY_CAP", DefaultNodeMajorCountryCap, 0, MaxNodeMajorCountryCap),
-		DiscoveryCountries:  countries,
-
-		AutoRotateMinutes: getEnvInt("AUTO_ROTATE_INTERVAL_MINUTES", 0, 0, 1440),
-		AutoRotateIPType:  getEnv("AUTO_ROTATE_IP_TYPE", "all"),
 
 		TelegramBotToken: getEnv("TELEGRAM_BOT_TOKEN", ""),
 		TelegramChatID:   getEnv("TELEGRAM_CHAT_ID", ""),
@@ -427,9 +406,7 @@ func (c *Config) settingsLocked() SettingsDTO {
 		NodeStoreMaxSize:    &store,
 		NodeMinPerCountry:   &minCountry,
 		NodeMajorCountryCap: &majorCap,
-		AutoRotateMinutes:   c.AutoRotateMinutes, AutoRotateIPType: c.AutoRotateIPType,
-		DiscoveryCountries: append([]string(nil), c.DiscoveryCountries...),
-		TelegramBotToken:   c.TelegramBotToken, TelegramChatID: c.TelegramChatID,
+		TelegramBotToken:    c.TelegramBotToken, TelegramChatID: c.TelegramChatID,
 	}
 }
 
@@ -610,17 +587,11 @@ func validateSettingsDTO(dto SettingsDTO) error {
 		"proxy_user":          dto.ProxyUser,
 		"proxy_pass":          dto.ProxyPass,
 		"telegram_bot_token":  dto.TelegramBotToken,
-		"telegram_chat_id":    dto.TelegramChatID,
-		"age_public_key":      dto.AgePublicKey,
-		"auto_rotate_ip_type": dto.AutoRotateIPType,
+		"telegram_chat_id":   dto.TelegramChatID,
+		"age_public_key":     dto.AgePublicKey,
 	} {
 		if strings.ContainsAny(value, "\r\n") {
 			return fmt.Errorf("%w: %s 不能包含换行符", ErrInvalidSettings, name)
-		}
-	}
-	for _, country := range dto.DiscoveryCountries {
-		if strings.ContainsAny(country, "\r\n") {
-			return fmt.Errorf("%w: discovery_countries 不能包含换行符", ErrInvalidSettings)
 		}
 	}
 	if _, err := NormalizeSubHost(dto.SubHost); err != nil {
@@ -674,7 +645,7 @@ func (c *Config) UpdateSettingsWithPresence(dto SettingsDTO, present map[string]
 
 	data, err := json.MarshalIndent(pending.settingsLocked(), "", "  ")
 	if err == nil {
-		err = atomicSettingsWrite(filepath.Join(c.DataDir, "settings.json"), data)
+		err = storage.WriteFileAtomic(filepath.Join(c.DataDir, "settings.json"), data, 0600)
 	}
 	if err != nil {
 		return fmt.Errorf("persist settings: %w", err)
@@ -749,45 +720,13 @@ func (c *Config) applySettingsLocked(dto SettingsDTO) {
 	if dto.NodeMajorCountryCap != nil {
 		c.NodeMajorCountryCap = *dto.NodeMajorCountryCap
 	}
-	if dto.AutoRotateMinutes >= 0 {
-		c.AutoRotateMinutes = dto.AutoRotateMinutes
-	}
-	if dto.AutoRotateIPType != "" {
-		c.AutoRotateIPType = dto.AutoRotateIPType
-	}
-	if dto.DiscoveryCountries != nil {
-		c.DiscoveryCountries = dto.DiscoveryCountries
-	}
 	c.TelegramBotToken = strings.TrimSpace(dto.TelegramBotToken)
 	c.TelegramChatID = strings.TrimSpace(dto.TelegramChatID)
 	c.AgeEncryptEnabled = dto.AgeEncryptEnabled
 	c.AgePublicKey = strings.TrimSpace(dto.AgePublicKey)
 }
 
-// Atomic rename avoids truncated credentials on interruption. Never fall back to defaults on read errors.
-func atomicSettingsWrite(path string, data []byte) error {
-	f, err := os.CreateTemp(filepath.Dir(path), ".settings-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(f.Name())
-	if _, err = f.Write(data); err == nil {
-		err = f.Sync()
-	}
-	closeErr := f.Close()
-	if err != nil {
-		return err
-	}
-	if closeErr != nil {
-		return closeErr
-	}
-	return os.Rename(f.Name(), path)
-}
-
 func initialUIPassword(dataDir string) string {
-	if pass := getEnv("UI_PASSWORD", ""); pass != "" {
-		return pass
-	}
 	path := filepath.Join(dataDir, "ui_password.txt")
 	if data, err := os.ReadFile(path); err == nil {
 		if pass := strings.TrimSpace(string(data)); pass != "" {

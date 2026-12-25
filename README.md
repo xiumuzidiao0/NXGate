@@ -84,13 +84,17 @@ journalctl -u nxgate -f
 | `UI_PATH` | 随机生成并持久化 | 控制台访问路径前缀 |
 | `UI_USERNAME` / `UI_PASSWORD` | `admin` / 随机密码 | Web Basic Auth 凭据 |
 | `SUB_TOKEN` | 随机生成并持久化 | 订阅链接访问令牌 |
+| `SUB_HOST` | 空（自动探测） | 订阅链接绑定的自定义域名或公网 IP |
 | `AGE_ENCRYPT_ENABLED` | `false` | 是否开启订阅 `age` 加密（`true` / `false`） |
 | `AGE_PUBLIC_KEY` | 空 | `age1...` 或 `age1pq...` 接收端公钥 |
 | `LOCAL_PROXY_HOST` | `127.0.0.1` | 默认代理监听地址 |
 | `LOCAL_PROXY_PORT` | `7928` | 默认代理端口（`1-65535`） |
 | `LOCAL_PROXY_GLOBAL_MAX_CONNECTIONS` | `1024` | 全局代理总并发上限（`1-65536`） |
 | `LOCAL_PROXY_MAX_CONNECTIONS` | `512` | 单端口并发上限（`16-4096`） |
-| `DISCOVERY_COUNTRIES` | 空 | 逗号分隔的国家过滤列表（如 `JP,US`，留空为全球） |
+| `NODE_HOT_POOL_SIZE` / `NODE_STORE_MAX_SIZE` | `250` / `600` | 活跃热池 / 持久化冷存节点上限（`-1` 为不限） |
+| `NODE_MIN_PER_COUNTRY` / `NODE_MAJOR_COUNTRY_CAP` | `3` / `40` | 单国保底数 / 日韩美上限 |
+| `DRIVER_MODE` | `userland` | 主出口驱动模式（`userland` / `kernel`） |
+| `GITHUB_MIRRORS` | 内置加速镜像 | 逗号分隔 HTTPS 镜像前缀（`direct` 禁用） |
 | `DATA_DIR` | `data` | 运行时状态与配置持久化目录 |
 
 ---

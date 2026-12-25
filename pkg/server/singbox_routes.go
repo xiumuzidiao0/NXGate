@@ -95,11 +95,11 @@ func (s *Server) resolveOutboundURL(outboundRaw string) string {
 		authMode = "random"
 	}
 
-	if authMode == "random" || authMode == "default_web" {
+	if authMode == "random" {
 		authUser, authPass = s.cfg.GetProxyCredentials()
 	}
 
-	if (authMode == "random" || authMode == "default_web" || authMode == "custom") && authUser != "" && authPass != "" {
+	if (authMode == "random" || authMode == "custom") && authUser != "" && authPass != "" {
 		proxyURL := &url.URL{
 			Scheme: scheme,
 			User:   url.UserPassword(authUser, authPass),
@@ -580,13 +580,6 @@ func (s *Server) buildGenericSubURL(r *http.Request) string {
 
 func (s *Server) buildClashSubURL(r *http.Request) string {
 	return s.buildSubURL(r, "/clash")
-}
-
-// resolveServerHost gets the clean host/domain/IP for node connection URLs.
-// It prioritizes custom cfg.SubHost, then public request host headers, then auto-detected public IP.
-func (s *Server) resolveServerHost(r *http.Request) string {
-	host, _ := s.resolveSubHost(r)
-	return host
 }
 
 func (s *Server) handleSingBoxRawSub(w http.ResponseWriter, r *http.Request) {

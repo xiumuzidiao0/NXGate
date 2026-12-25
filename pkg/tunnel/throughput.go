@@ -23,6 +23,7 @@ type ThroughputConfig struct {
 type ThroughputResult struct {
 	Passed         bool
 	BytesPerSecond int64
+	MinBytesPerSec int64
 	BytesRead      int64
 	Duration       time.Duration
 	Attempt        int
@@ -34,7 +35,10 @@ func (r ThroughputResult) String() string {
 		if r.Error != nil {
 			return fmt.Sprintf("FAILED (%.1f KB/s, %s)", float64(r.BytesPerSecond)/1024, r.Error.Error())
 		}
-		return fmt.Sprintf("FAILED (%.1f KB/s < 70 KB/s)", float64(r.BytesPerSecond)/1024)
+		if r.MinBytesPerSec > 0 {
+			return fmt.Sprintf("FAILED (%.1f KB/s < %.0f KB/s)", float64(r.BytesPerSecond)/1024, float64(r.MinBytesPerSec)/1024)
+		}
+		return fmt.Sprintf("FAILED (%.1f KB/s)", float64(r.BytesPerSecond)/1024)
 	}
 	return fmt.Sprintf("PASSED (%.1f KB/s)", float64(r.BytesPerSecond)/1024)
 }
@@ -98,8 +102,9 @@ func checkThroughput(devName string, cfg ThroughputConfig, attempt int) Throughp
 // checkThroughputWithClient performs a single throughput test using an arbitrary HTTP client
 func checkThroughputWithClient(client *http.Client, cfg ThroughputConfig, attempt int) ThroughputResult {
 	result := ThroughputResult{
-		Attempt: attempt,
-		Passed:  false,
+		Attempt:        attempt,
+		Passed:         false,
+		MinBytesPerSec: cfg.MinBytesPerSec,
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), cfg.Timeout)

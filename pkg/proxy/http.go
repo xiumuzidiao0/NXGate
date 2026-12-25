@@ -40,25 +40,27 @@ func handleHTTP(client net.Conn, br *bufio.Reader, auth *Authenticator, devName 
 	return handlePlainHTTP(client, req, devName, tun, dialer...)
 }
 
+func dialProxyUpstream(targetAddr, devName string, tun *tunnel.Tunnel, dialer ...func(ctx context.Context, network, addr string) (net.Conn, error)) (net.Conn, error) {
+	if len(dialer) > 0 && dialer[0] != nil {
+		dialCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		return dialer[0](dialCtx, "tcp", targetAddr)
+	}
+	if tun != nil && tun.Dialer != nil {
+		dialCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		return tun.Dialer(dialCtx, "tcp", targetAddr)
+	}
+	return dialUpstream(targetAddr, devName, 10*time.Second)
+}
+
 func handleConnect(client net.Conn, req *http.Request, devName string, tun *tunnel.Tunnel, dialer ...func(ctx context.Context, network, addr string) (net.Conn, error)) error {
 	targetAddr := req.RequestURI
 	if !strings.Contains(targetAddr, ":") {
 		targetAddr = net.JoinHostPort(targetAddr, "443")
 	}
 
-	var upstream net.Conn
-	var err error
-	if len(dialer) > 0 && dialer[0] != nil {
-		dialCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		upstream, err = dialer[0](dialCtx, "tcp", targetAddr)
-		cancel()
-	} else if tun != nil && tun.Dialer != nil {
-		dialCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		upstream, err = tun.Dialer(dialCtx, "tcp", targetAddr)
-		cancel()
-	} else {
-		upstream, err = dialUpstream(targetAddr, devName, 10*time.Second)
-	}
+	upstream, err := dialProxyUpstream(targetAddr, devName, tun, dialer...)
 	if err != nil {
 		if tun != nil {
 			tun.RecordFailure()
@@ -91,19 +93,7 @@ func handlePlainHTTP(client net.Conn, req *http.Request, devName string, tun *tu
 		host = net.JoinHostPort(host, "80")
 	}
 
-	var upstream net.Conn
-	var err error
-	if len(dialer) > 0 && dialer[0] != nil {
-		dialCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		upstream, err = dialer[0](dialCtx, "tcp", host)
-		cancel()
-	} else if tun != nil && tun.Dialer != nil {
-		dialCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		upstream, err = tun.Dialer(dialCtx, "tcp", host)
-		cancel()
-	} else {
-		upstream, err = dialUpstream(host, devName, 10*time.Second)
-	}
+	upstream, err := dialProxyUpstream(host, devName, tun, dialer...)
 	if err != nil {
 		if tun != nil {
 			tun.RecordFailure()

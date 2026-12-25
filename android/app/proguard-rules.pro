@@ -5,8 +5,8 @@
 # Keep manifest entrypoints and system services
 -keep public class com.nxgate.app.NXGateApplication
 -keep public class com.nxgate.app.MainActivity
--keep public class com.nxgate.app.widget.NXGateWidgetProvider
--keep public class com.nxgate.app.tile.NXGateTileService
+-keep public class com.nxgate.app.service.NXGateWidgetProvider
+-keep public class com.nxgate.app.service.NXGateTileService
 
 # Kotlin & Coroutines reflection / fast ServiceLoader
 -keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod

@@ -100,15 +100,13 @@ type SubResponse struct {
 	EffectiveSubHost  string   `json:"effective_sub_host,omitempty"`
 	SubHostSource     string   `json:"sub_host_source,omitempty"`
 	Port              int      `json:"port,omitempty"`
-	Token        string   `json:"token,omitempty"`
-	Filename     string   `json:"filename,omitempty"`
+	Token             string   `json:"token,omitempty"`
 	NodeCount         int      `json:"node_count"`
 	Nodes             []string `json:"nodes"`
 	AgeEncryptEnabled bool     `json:"age_encrypt_enabled,omitempty"`
 	AgePublicKey      string   `json:"age_public_key,omitempty"`
-	CaddyRunning      bool     `json:"caddy_running"`
-	Msg          string   `json:"msg,omitempty"`
-	Error        string   `json:"error,omitempty"`
+	Msg               string   `json:"msg,omitempty"`
+	Error             string   `json:"error,omitempty"`
 }
 
 type StatusResponse struct {
@@ -120,11 +118,6 @@ type StatusResponse struct {
 		Running       bool   `json:"running"`
 		PID           int    `json:"pid"`
 	} `json:"core"`
-	Caddy struct {
-		Running bool   `json:"running"`
-		PID     int    `json:"pid"`
-		Version string `json:"version"`
-	} `json:"caddy"`
 	NodeCount           int    `json:"node_count"`
 	SubscriptionEnabled bool   `json:"subscription_enabled"`
 	Installed           bool   `json:"installed"`

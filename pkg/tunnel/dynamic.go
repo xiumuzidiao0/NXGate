@@ -15,6 +15,7 @@ import (
 	"aimili-vpngate-go/pkg/config"
 	"aimili-vpngate-go/pkg/nodes"
 	"aimili-vpngate-go/pkg/stats"
+	"aimili-vpngate-go/pkg/storage"
 )
 
 const SystemPrimaryGroupID = "system-primary"
@@ -70,7 +71,6 @@ type DynamicGroup struct {
 }
 
 type PrimaryConnector interface {
-	Connect(target *nodes.Node) error
 	ConnectWithMode(target *nodes.Node, mode string) error
 	GetActiveNode() *nodes.Node
 	GetStatus() string
@@ -210,22 +210,7 @@ func (m *DynamicGroupManager) saveLocked() error {
 	if err != nil {
 		return err
 	}
-	f, err := os.CreateTemp(filepath.Dir(m.filePath), ".dynamic-groups-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(f.Name())
-	if _, err = f.Write(data); err == nil {
-		err = f.Sync()
-	}
-	closeErr := f.Close()
-	if err != nil {
-		return err
-	}
-	if closeErr != nil {
-		return closeErr
-	}
-	return os.Rename(f.Name(), m.filePath)
+	return storage.WriteFileAtomic(m.filePath, data, 0600)
 }
 
 func (m *DynamicGroupManager) ListGroups() []*DynamicGroup {

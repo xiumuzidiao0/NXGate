@@ -95,13 +95,6 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	_, _ = fmt.Fprintf(w, "# HELP nxgate_blacklist_count Number of currently blacklisted nodes\n")
 	_, _ = fmt.Fprintf(w, "# TYPE nxgate_blacklist_count gauge\n")
 	_, _ = fmt.Fprintf(w, "nxgate_blacklist_count %d\n", blCount)
-
-	// Backward-compatible Aimili aliases for existing Prometheus scraping configs
-	_, _ = fmt.Fprintf(w, "\n# Backward-compatible aimili_* aliases\n")
-	_, _ = fmt.Fprintf(w, "aimili_traffic_upload_bytes_total %d\n", tr.TotalUploadBytes)
-	_, _ = fmt.Fprintf(w, "aimili_traffic_download_bytes_total %d\n", tr.TotalDownloadBytes)
-	_, _ = fmt.Fprintf(w, "aimili_active_connections %d\n", tr.ActiveConnections)
-	_, _ = fmt.Fprintf(w, "aimili_vpn_connected %d\n", connectedVal)
 }
 
 func (s *Server) writeJSON(w http.ResponseWriter, code int, data any) {

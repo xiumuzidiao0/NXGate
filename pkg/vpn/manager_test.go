@@ -146,7 +146,7 @@ func TestUserlandEgressProbesUseLiteralIPs(t *testing.T) {
 	}
 }
 
-func TestManagerAutoRotateGuardAndUserlandDialer(t *testing.T) {
+func TestManagerUserlandDialerInit(t *testing.T) {
 	t.Setenv("DRIVER_MODE", "userland")
 	cfg := &config.Config{DataDir: t.TempDir()}
 	mgr := NewManager(cfg, nil, nil)
@@ -156,18 +156,6 @@ func TestManagerAutoRotateGuardAndUserlandDialer(t *testing.T) {
 	}
 	if mgr.GetUserlandDialer() != nil {
 		t.Fatal("expected nil userland dialer before connecting")
-	}
-
-	called := false
-	mgr.SetAutoRotateGuard(func() bool {
-		called = true
-		return true
-	})
-	mgr.mu.RLock()
-	guard := mgr.autoRotateGuard
-	mgr.mu.RUnlock()
-	if guard == nil || !guard() || !called {
-		t.Fatal("expected autoRotateGuard to be registered and callable")
 	}
 }
 

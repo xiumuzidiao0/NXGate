@@ -84,13 +84,17 @@ journalctl -u nxgate -f
 | `UI_PATH` | Random & persisted | Secret URL path prefix |
 | `UI_USERNAME` / `UI_PASSWORD` | `admin` / Random | Web Basic Auth credentials |
 | `SUB_TOKEN` | Random & persisted | Subscription access token |
+| `SUB_HOST` | Empty (auto-detect) | Custom domain or public IP override for subscriptions |
 | `AGE_ENCRYPT_ENABLED` | `false` | Enable `age` subscription encryption |
 | `AGE_PUBLIC_KEY` | Empty | `age1...` or `age1pq...` recipient public key |
 | `LOCAL_PROXY_HOST` | `127.0.0.1` | Default proxy bind address |
 | `LOCAL_PROXY_PORT` | `7928` | Default proxy port (`1-65535`) |
 | `LOCAL_PROXY_GLOBAL_MAX_CONNECTIONS` | `1024` | Shared global proxy connection cap (`1-65536`) |
 | `LOCAL_PROXY_MAX_CONNECTIONS` | `512` | Per-port connection cap (`16-4096`) |
-| `DISCOVERY_COUNTRIES` | Empty | Comma-separated ISO country filter (e.g. `JP,US`) |
+| `NODE_HOT_POOL_SIZE` / `NODE_STORE_MAX_SIZE` | `250` / `600` | Hot pool / persisted node store limits (`-1` unlimited) |
+| `NODE_MIN_PER_COUNTRY` / `NODE_MAJOR_COUNTRY_CAP` | `3` / `40` | Per-country floor / JP-KR-US cap |
+| `DRIVER_MODE` | `userland` | Primary driver mode (`userland` / `kernel`) |
+| `GITHUB_MIRRORS` | Built-in mirrors | Comma-separated HTTPS mirror prefixes (`direct` disables) |
 | `DATA_DIR` | `data` | Runtime data and config persistence directory |
 
 ---
